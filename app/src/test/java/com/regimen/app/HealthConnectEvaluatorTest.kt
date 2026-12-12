@@ -230,4 +230,43 @@ class HealthConnectEvaluatorTest {
             assertTrue(span in 1..30)
         }
     }
+
+    @Test
+    fun aggregatedDailyStepTotalCorrectsInflatedHealthConnectLogButNeverManualLog() {
+        val stepsHabit = Habit(
+            id = 6L,
+            name = "Daily Steps",
+            type = HabitType.NUMERIC,
+            targetValue = 8000.0,
+            unit = "steps",
+            healthConnectMetric = HealthConnectMetric.STEPS
+        )
+        val deduplicatedEval = HealthConnectEvaluator.evaluateForHabit(
+            habit = stepsHabit,
+            date = date,
+            weights = emptyList(),
+            steps = listOf(HcStepsSample(date = date, count = 9450L)),
+            walks = emptyList()
+        )
+        assertNotNull(deduplicatedEval)
+        assertEquals(9450.0, deduplicatedEval!!.value, 0.01)
+        assertTrue(deduplicatedEval.completed)
+
+        val inflatedHcLog = HabitLog(
+            id = 20L,
+            habitId = 6L,
+            dateEpochDay = date.toEpochDay(),
+            value = 68000.0,
+            completed = true,
+            source = HabitLogSource.HEALTH_CONNECT
+        )
+        assertTrue(
+            HealthConnectEvaluator.shouldApplyHealthConnectUpdate(inflatedHcLog, deduplicatedEval)
+        )
+
+        val manualLog = inflatedHcLog.copy(source = HabitLogSource.MANUAL, value = 5000.0, completed = false)
+        assertFalse(
+            HealthConnectEvaluator.shouldApplyHealthConnectUpdate(manualLog, deduplicatedEval)
+        )
+    }
 }

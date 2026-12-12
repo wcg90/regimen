@@ -1,8 +1,12 @@
 package com.regimen.app.healthconnect
 
 import android.content.Context
+import android.health.connect.AggregateRecordsGroupedByPeriodResponse
+import android.health.connect.AggregateRecordsRequest
+import android.health.connect.AggregateRecordsResponse
 import android.health.connect.HealthConnectException
 import android.health.connect.HealthConnectManager
+import android.health.connect.LocalTimeRangeFilter
 import android.health.connect.ReadRecordsRequestUsingFilters
 import android.health.connect.ReadRecordsResponse
 import android.health.connect.TimeInstantRangeFilter
@@ -28,6 +32,7 @@ import kotlinx.coroutines.sync.withLock
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
+import java.time.Period
 import java.time.ZoneId
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -232,7 +237,7 @@ class HealthConnectHabitSyncManager(
         val steps = if (HealthConnectMetric.STEPS in neededMetrics &&
             HealthConnectPermissions.hasPermission(appContext, HealthConnectPermissions.READ_STEPS)
         ) {
-            readStepsSamples(startInstant, endInstant, zone)
+            readAggregatedStepsSamples(startDate, endDate)
         } else {
             emptyList()
         }
@@ -317,20 +322,118 @@ class HealthConnectHabitSyncManager(
     }
 
     @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
-    private suspend fun readStepsSamples(
-        start: Instant,
-        end: Instant,
-        zone: ZoneId
+    private suspend fun readAggregatedStepsSamples(
+        startDate: LocalDate,
+        endDate: LocalDate
     ): List<HcStepsSample> {
-        val records = readAllPages(StepsRecord::class.java, start, end)
-        return records.map { record ->
-            val recordZone = record.startZoneOffset ?: zone
-            val localDate = record.startTime.atZone(recordZone).toLocalDate()
-            HcStepsSample(
-                date = localDate,
-                count = record.count
+        val manager = appContext.getSystemService(HealthConnectManager::class.java)
+            ?: return emptyList()
+
+        val rangeFilter = LocalTimeRangeFilter.Builder()
+            .setStartTime(startDate.atStartOfDay())
+            .setEndTime(endDate.plusDays(1).atStartOfDay())
+            .build()
+        val groupRequest = AggregateRecordsRequest.Builder<Long>(rangeFilter)
+            .addAggregationType(StepsRecord.STEPS_COUNT_TOTAL)
+            .build()
+
+        return try {
+            val buckets = aggregateStepsByPeriod(manager, groupRequest)
+            buckets.mapNotNull { bucket ->
+                val total = bucket.get(StepsRecord.STEPS_COUNT_TOTAL) ?: 0L
+                if (total > 0L) {
+                    HcStepsSample(
+                        date = bucket.startTime.toLocalDate(),
+                        count = total
+                    )
+                } else {
+                    null
+                }
+            }
+        } catch (sec: SecurityException) {
+            throw sec
+        } catch (hc: HealthConnectException) {
+            if (hc.errorCode == HealthConnectException.ERROR_SECURITY) throw hc
+            readAggregatedStepsPerDayFallback(manager, startDate, endDate)
+        } catch (_: Exception) {
+            readAggregatedStepsPerDayFallback(manager, startDate, endDate)
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private suspend fun readAggregatedStepsPerDayFallback(
+        manager: HealthConnectManager,
+        startDate: LocalDate,
+        endDate: LocalDate
+    ): List<HcStepsSample> {
+        val samples = mutableListOf<HcStepsSample>()
+        var cursor = startDate
+        while (!cursor.isAfter(endDate)) {
+            val dayFilter = LocalTimeRangeFilter.Builder()
+                .setStartTime(cursor.atStartOfDay())
+                .setEndTime(cursor.plusDays(1).atStartOfDay())
+                .build()
+            val dayRequest = AggregateRecordsRequest.Builder<Long>(dayFilter)
+                .addAggregationType(StepsRecord.STEPS_COUNT_TOTAL)
+                .build()
+            val response = aggregateSteps(manager, dayRequest)
+            val total = response.get(StepsRecord.STEPS_COUNT_TOTAL) ?: 0L
+            if (total > 0L) {
+                samples.add(HcStepsSample(date = cursor, count = total))
+            }
+            cursor = cursor.plusDays(1)
+        }
+        return samples
+    }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private suspend fun aggregateStepsByPeriod(
+        manager: HealthConnectManager,
+        request: AggregateRecordsRequest<Long>
+    ): List<AggregateRecordsGroupedByPeriodResponse<Long>> =
+        suspendCancellableCoroutine { continuation ->
+            manager.aggregateGroupByPeriod(
+                request,
+                Period.ofDays(1),
+                Dispatchers.IO.asExecutor(),
+                object : OutcomeReceiver<List<AggregateRecordsGroupedByPeriodResponse<Long>>, HealthConnectException> {
+                    override fun onResult(result: List<AggregateRecordsGroupedByPeriodResponse<Long>>) {
+                        if (continuation.isActive) {
+                            continuation.resume(result)
+                        }
+                    }
+
+                    override fun onError(error: HealthConnectException) {
+                        if (continuation.isActive) {
+                            continuation.resumeWithException(error)
+                        }
+                    }
+                }
             )
         }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private suspend fun aggregateSteps(
+        manager: HealthConnectManager,
+        request: AggregateRecordsRequest<Long>
+    ): AggregateRecordsResponse<Long> = suspendCancellableCoroutine { continuation ->
+        manager.aggregate(
+            request,
+            Dispatchers.IO.asExecutor(),
+            object : OutcomeReceiver<AggregateRecordsResponse<Long>, HealthConnectException> {
+                override fun onResult(result: AggregateRecordsResponse<Long>) {
+                    if (continuation.isActive) {
+                        continuation.resume(result)
+                    }
+                }
+
+                override fun onError(error: HealthConnectException) {
+                    if (continuation.isActive) {
+                        continuation.resumeWithException(error)
+                    }
+                }
+            }
+        )
     }
 
     @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
