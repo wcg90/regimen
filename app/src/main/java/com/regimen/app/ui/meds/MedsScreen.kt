@@ -93,7 +93,7 @@ fun MedsScreen(
                 title = {
                     Column {
                         Text(
-                            text = "Regimen",
+                            text = "Meds",
                             style = MaterialTheme.typography.titleLarge
                         )
                         Text(

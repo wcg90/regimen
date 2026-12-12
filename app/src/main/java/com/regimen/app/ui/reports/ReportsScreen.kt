@@ -1,8 +1,5 @@
 package com.regimen.app.ui.reports
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -31,6 +28,7 @@ import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -72,6 +70,7 @@ import com.regimen.app.backup.AutoBackupSettings
 import com.regimen.app.backup.BackupManager
 import com.regimen.app.domain.ComplianceReport
 import com.regimen.app.domain.ReportWindow
+import com.regimen.app.export.GeminiShareLauncher
 import com.regimen.app.ui.meds.MedFormatters
 import com.regimen.app.ui.theme.ThemeMode
 import kotlinx.coroutines.launch
@@ -140,7 +139,12 @@ fun ReportsScreen(
         modifier = modifier.fillMaxSize(),
         topBar = {
             TopAppBar(
-                title = { Text("Reports & Settings") }
+                title = {
+                    Text(
+                        text = "Reports",
+                        style = MaterialTheme.typography.titleLarge
+                    )
+                }
             )
         }
     ) { innerPadding ->
@@ -158,26 +162,22 @@ fun ReportsScreen(
                     isBusy = state.isBusy,
                     statusMessage = state.statusMessage,
                     onSelectWindow = { viewModel.selectWindow(it) },
-                    onShareToGemini = {
+                    onAnalyzeInGemini = {
                         scope.launch {
                             val payload = viewModel.buildGeminiSharePayload()
-                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_SUBJECT, "Regimen ${state.selectedWindow.label} Compliance Report")
-                                putExtra(Intent.EXTRA_TEXT, payload)
-                            }
-                            context.startActivity(
-                                Intent.createChooser(sendIntent, "Share Report to Gemini")
-                            )
+                            GeminiShareLauncher.launchGemini(context, payload)
+                        }
+                    },
+                    onGenericShare = {
+                        scope.launch {
+                            val payload = viewModel.buildGeminiSharePayload()
+                            GeminiShareLauncher.launchGenericShare(context, payload)
                         }
                     },
                     onCopyForGemini = {
                         scope.launch {
                             val payload = viewModel.buildGeminiSharePayload()
-                            val clipboard = context.getSystemService(ClipboardManager::class.java)
-                            clipboard?.setPrimaryClip(
-                                ClipData.newPlainText("Regimen Gemini Report", payload)
-                            )
+                            GeminiShareLauncher.copyToClipboard(context, payload)
                             viewModel.showStatusMessage("Copied ${state.selectedWindow.label} Gemini report to clipboard.")
                         }
                     },
@@ -427,7 +427,8 @@ private fun ComplianceDashboardCard(
     isBusy: Boolean,
     statusMessage: String?,
     onSelectWindow: (ReportWindow) -> Unit,
-    onShareToGemini: () -> Unit,
+    onAnalyzeInGemini: () -> Unit,
+    onGenericShare: () -> Unit,
     onCopyForGemini: () -> Unit,
     onExportCsv: () -> Unit
 ) {
@@ -492,17 +493,27 @@ private fun ComplianceDashboardCard(
                 )
             }
 
+            Button(
+                onClick = onAnalyzeInGemini,
+                enabled = !isBusy,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Analyze in Gemini")
+            }
+
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Button(
-                    onClick = onShareToGemini,
+                FilledTonalButton(
+                    onClick = onGenericShare,
                     enabled = !isBusy
                 ) {
-                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Share to Gemini")
+                    Text("Share")
                 }
                 FilledTonalButton(
                     onClick = onCopyForGemini,
