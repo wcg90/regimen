@@ -23,6 +23,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.regimen.app.alarms.NotificationHelper
+import com.regimen.app.healthconnect.HealthConnectPermissions
+import com.regimen.app.ui.habits.HabitsViewModel
 import com.regimen.app.ui.meds.MedsViewModel
 import com.regimen.app.ui.navigation.RegimenApp
 import com.regimen.app.ui.reports.ReportsViewModel
@@ -39,7 +41,12 @@ class MainActivity : ComponentActivity() {
         setContent {
             val themeSettings by container.themePreferences.settings.collectAsStateWithLifecycle()
             val medsViewModel: MedsViewModel = viewModel(factory = MedsViewModel.factory(container))
-            val reportsViewModel: ReportsViewModel = viewModel(factory = ReportsViewModel.factory(container))
+            val habitsViewModel: HabitsViewModel = viewModel(
+                factory = HabitsViewModel.factory(applicationContext, container)
+            )
+            val reportsViewModel: ReportsViewModel = viewModel(
+                factory = ReportsViewModel.factory(container)
+            )
 
             var hasNotificationPermission by remember {
                 mutableStateOf(NotificationHelper.hasNotificationPermission(this))
@@ -48,7 +55,15 @@ class MainActivity : ComponentActivity() {
             val notificationLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.RequestPermission()
             ) { granted ->
-                hasNotificationPermission = granted || NotificationHelper.hasNotificationPermission(this)
+                hasNotificationPermission =
+                    granted || NotificationHelper.hasNotificationPermission(this)
+            }
+
+            val healthPermissionsLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.RequestMultiplePermissions()
+            ) {
+                habitsViewModel.refreshHealthConnectStatus()
+                habitsViewModel.syncNow()
             }
 
             LaunchedEffect(Unit) {
@@ -63,8 +78,10 @@ class MainActivity : ComponentActivity() {
             DisposableEffect(lifecycleOwner) {
                 val observer = LifecycleEventObserver { _, event ->
                     if (event == Lifecycle.Event.ON_RESUME) {
-                        hasNotificationPermission = NotificationHelper.hasNotificationPermission(this@MainActivity)
+                        hasNotificationPermission =
+                            NotificationHelper.hasNotificationPermission(this@MainActivity)
                         medsViewModel.refreshPermissionStatus()
+                        habitsViewModel.refreshHealthConnectStatus()
                         reportsViewModel.refreshPermissions()
                     }
                 }
@@ -81,6 +98,7 @@ class MainActivity : ComponentActivity() {
                 RegimenApp(
                     container = container,
                     medsViewModel = medsViewModel,
+                    habitsViewModel = habitsViewModel,
                     reportsViewModel = reportsViewModel,
                     hasNotificationPermission = hasNotificationPermission,
                     onRequestNotificationPermission = {
@@ -94,6 +112,16 @@ class MainActivity : ComponentActivity() {
                                 data = Uri.parse("package:$packageName")
                             }
                             startActivity(intent)
+                        }
+                    },
+                    onRequestHealthConnectPermissions = {
+                        if (HealthConnectPermissions.hasAnyCorePermission(this@MainActivity)) {
+                            HealthConnectPermissions.createManagePermissionsIntent(this@MainActivity)
+                                ?.let { intent ->
+                                    runCatching { startActivity(intent) }
+                                }
+                        } else if (HealthConnectPermissions.isSupported(this@MainActivity)) {
+                            healthPermissionsLauncher.launch(HealthConnectPermissions.allPermissions)
                         }
                     }
                 )

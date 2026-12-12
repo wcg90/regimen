@@ -29,6 +29,14 @@ class DailyAutoBackupWorker(
                 runAttemptCount = runAttemptCount
             )
         } else {
+            // Best-effort Health Connect refresh before writing backup JSON when background read is allowed.
+            runCatching {
+                container.healthConnectSyncManager.syncRecentDays(
+                    days = 3,
+                    requireBackgroundPermission = true,
+                    force = true
+                )
+            }
             val exportResult = backupManager.exportToUri(applicationContext, Uri.parse(uriString))
             exportResult.fold(
                 onSuccess = { DailyAutoBackupPolicy.onSuccess() },

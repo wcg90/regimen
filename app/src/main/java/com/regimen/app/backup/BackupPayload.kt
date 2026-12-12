@@ -1,8 +1,14 @@
 package com.regimen.app.backup
 
+import com.regimen.app.data.entity.Habit
+import com.regimen.app.data.entity.HabitLog
 import com.regimen.app.data.entity.MedLog
 import com.regimen.app.data.entity.MedSchedule
 import com.regimen.app.data.entity.Medication
+import com.regimen.app.data.model.HabitFrequencyType
+import com.regimen.app.data.model.HabitLogSource
+import com.regimen.app.data.model.HabitType
+import com.regimen.app.data.model.HealthConnectMetric
 import com.regimen.app.data.model.MedLogStatus
 import com.regimen.app.data.model.TimeBlock
 import org.json.JSONArray
@@ -13,17 +19,21 @@ data class BackupData(
     val exportedAt: Long,
     val medications: List<Medication>,
     val schedules: List<MedSchedule>,
-    val logs: List<MedLog>
+    val logs: List<MedLog>,
+    val habits: List<Habit> = emptyList(),
+    val habitLogs: List<HabitLog> = emptyList()
 )
 
 data class BackupSummary(
     val medicationCount: Int,
     val scheduleCount: Int,
-    val logCount: Int
+    val logCount: Int,
+    val habitCount: Int = 0,
+    val habitLogCount: Int = 0
 )
 
 object BackupPayload {
-    const val CURRENT_SCHEMA_VERSION = 1
+    const val CURRENT_SCHEMA_VERSION = 2
 
     fun toJson(data: BackupData): String {
         val root = JSONObject().apply {
@@ -82,6 +92,50 @@ object BackupPayload {
                 )
             }
             put("logs", logsArray)
+
+            val habitsArray = JSONArray()
+            for (habit in data.habits) {
+                habitsArray.put(
+                    JSONObject().apply {
+                        put("id", habit.id)
+                        put("name", habit.name)
+                        put("type", habit.type.name)
+                        if (habit.targetValue != null) {
+                            put("targetValue", habit.targetValue)
+                        } else {
+                            put("targetValue", JSONObject.NULL)
+                        }
+                        if (habit.unit != null) {
+                            put("unit", habit.unit)
+                        } else {
+                            put("unit", JSONObject.NULL)
+                        }
+                        put("frequencyType", habit.frequencyType.name)
+                        put("frequencyTarget", habit.frequencyTarget)
+                        put("healthConnectMetric", habit.healthConnectMetric.name)
+                        put("sortOrder", habit.sortOrder)
+                        put("isArchived", habit.isArchived)
+                        put("createdAt", habit.createdAt)
+                    }
+                )
+            }
+            put("habits", habitsArray)
+
+            val habitLogsArray = JSONArray()
+            for (habitLog in data.habitLogs) {
+                habitLogsArray.put(
+                    JSONObject().apply {
+                        put("id", habitLog.id)
+                        put("habitId", habitLog.habitId)
+                        put("dateEpochDay", habitLog.dateEpochDay)
+                        put("value", habitLog.value)
+                        put("completed", habitLog.completed)
+                        put("source", habitLog.source.name)
+                        put("updatedAt", habitLog.updatedAt)
+                    }
+                )
+            }
+            put("habitLogs", habitLogsArray)
         }
         return root.toString(2)
     }
@@ -94,7 +148,7 @@ object BackupPayload {
         }
 
         val schemaVersion = root.optInt("schemaVersion", -1)
-        require(schemaVersion == CURRENT_SCHEMA_VERSION) {
+        require(schemaVersion == 1 || schemaVersion == CURRENT_SCHEMA_VERSION) {
             "Unsupported backup schemaVersion: $schemaVersion"
         }
 
@@ -201,12 +255,100 @@ object BackupPayload {
             )
         }
 
+        val habits = mutableListOf<Habit>()
+        val habitIds = HashSet<Long>()
+        val habitLogs = mutableListOf<HabitLog>()
+        val habitLogIds = HashSet<Long>()
+
+        if (schemaVersion >= 2) {
+            val habitsArray = root.optJSONArray("habits") ?: JSONArray()
+            for (i in 0 until habitsArray.length()) {
+                val obj = habitsArray.getJSONObject(i)
+                val id = obj.getLong("id")
+                require(id > 0L) { "Habit at index $i has invalid id: $id" }
+                require(habitIds.add(id)) { "Duplicate habit id: $id" }
+                val name = obj.getString("name").trim()
+                require(name.isNotEmpty()) { "Habit $id has empty name" }
+
+                val typeName = obj.getString("type")
+                val type = try {
+                    HabitType.valueOf(typeName)
+                } catch (_: IllegalArgumentException) {
+                    throw IllegalArgumentException("Habit $id has invalid type: $typeName")
+                }
+
+                val freqName = obj.getString("frequencyType")
+                val freqType = try {
+                    HabitFrequencyType.valueOf(freqName)
+                } catch (_: IllegalArgumentException) {
+                    throw IllegalArgumentException("Habit $id has invalid frequencyType: $freqName")
+                }
+
+                val metricName = obj.getString("healthConnectMetric")
+                val metric = try {
+                    HealthConnectMetric.valueOf(metricName)
+                } catch (_: IllegalArgumentException) {
+                    throw IllegalArgumentException(
+                        "Habit $id has invalid healthConnectMetric: $metricName"
+                    )
+                }
+
+                habits.add(
+                    Habit(
+                        id = id,
+                        name = name,
+                        type = type,
+                        targetValue = if (obj.isNull("targetValue")) null else obj.getDouble("targetValue"),
+                        unit = if (obj.isNull("unit")) null else obj.getString("unit"),
+                        frequencyType = freqType,
+                        frequencyTarget = obj.getInt("frequencyTarget"),
+                        healthConnectMetric = metric,
+                        sortOrder = obj.getInt("sortOrder"),
+                        isArchived = obj.getBoolean("isArchived"),
+                        createdAt = obj.getLong("createdAt")
+                    )
+                )
+            }
+
+            val habitLogsArray = root.optJSONArray("habitLogs") ?: JSONArray()
+            for (i in 0 until habitLogsArray.length()) {
+                val obj = habitLogsArray.getJSONObject(i)
+                val id = obj.getLong("id")
+                require(id > 0L) { "HabitLog at index $i has invalid id: $id" }
+                require(habitLogIds.add(id)) { "Duplicate habitLog id: $id" }
+
+                val habitId = obj.getLong("habitId")
+                require(habitId in habitIds) { "HabitLog $id references missing habit $habitId" }
+
+                val sourceName = obj.getString("source")
+                val source = try {
+                    HabitLogSource.valueOf(sourceName)
+                } catch (_: IllegalArgumentException) {
+                    throw IllegalArgumentException("HabitLog $id has invalid source: $sourceName")
+                }
+
+                habitLogs.add(
+                    HabitLog(
+                        id = id,
+                        habitId = habitId,
+                        dateEpochDay = obj.getLong("dateEpochDay"),
+                        value = obj.getDouble("value"),
+                        completed = obj.getBoolean("completed"),
+                        source = source,
+                        updatedAt = obj.getLong("updatedAt")
+                    )
+                )
+            }
+        }
+
         return BackupData(
             schemaVersion = schemaVersion,
             exportedAt = exportedAt,
             medications = medications,
             schedules = schedules,
-            logs = logs
+            logs = logs,
+            habits = habits,
+            habitLogs = habitLogs
         )
     }
 }

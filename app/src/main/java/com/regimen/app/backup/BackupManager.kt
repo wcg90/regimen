@@ -21,13 +21,17 @@ class BackupManager(
                 val meds = database.medicationDao().getAll()
                 val schedules = database.medScheduleDao().getAll()
                 val logs = database.medLogDao().getAll()
+                val habits = database.habitDao().getAll()
+                val habitLogs = database.habitLogDao().getAll()
 
                 val payload = BackupData(
                     schemaVersion = BackupPayload.CURRENT_SCHEMA_VERSION,
                     exportedAt = System.currentTimeMillis(),
                     medications = meds,
                     schedules = schedules,
-                    logs = logs
+                    logs = logs,
+                    habits = habits,
+                    habitLogs = habitLogs
                 )
                 val json = BackupPayload.toJson(payload)
 
@@ -42,7 +46,9 @@ class BackupManager(
                 BackupSummary(
                     medicationCount = meds.size,
                     scheduleCount = schedules.size,
-                    logCount = logs.size
+                    logCount = logs.size,
+                    habitCount = habits.size,
+                    habitLogCount = habitLogs.size
                 )
             }
         }
@@ -63,6 +69,8 @@ class BackupManager(
                     database.medLogDao().deleteAll()
                     database.medScheduleDao().deleteAll()
                     database.medicationDao().deleteAll()
+                    database.habitLogDao().deleteAll()
+                    database.habitDao().deleteAll()
 
                     if (data.medications.isNotEmpty()) {
                         database.medicationDao().insertAll(data.medications)
@@ -73,6 +81,12 @@ class BackupManager(
                     if (data.logs.isNotEmpty()) {
                         database.medLogDao().insertAll(data.logs)
                     }
+                    if (data.habits.isNotEmpty()) {
+                        database.habitDao().insertAll(data.habits)
+                    }
+                    if (data.habitLogs.isNotEmpty()) {
+                        database.habitLogDao().insertAll(data.habitLogs)
+                    }
                 }
 
                 alarmScheduler.rescheduleAllActiveAlarms(database)
@@ -80,7 +94,9 @@ class BackupManager(
                 BackupSummary(
                     medicationCount = data.medications.size,
                     scheduleCount = data.schedules.size,
-                    logCount = data.logs.size
+                    logCount = data.logs.size,
+                    habitCount = data.habits.size,
+                    habitLogCount = data.habitLogs.size
                 )
             }
         }

@@ -2,9 +2,13 @@ package com.regimen.app.data
 
 import androidx.room.withTransaction
 import com.regimen.app.alarms.AlarmTimeCalculator
+import com.regimen.app.data.entity.Habit
+import com.regimen.app.data.entity.HabitLog
 import com.regimen.app.data.entity.MedLog
 import com.regimen.app.data.entity.MedSchedule
 import com.regimen.app.data.entity.Medication
+import com.regimen.app.data.model.HabitLogSource
+import com.regimen.app.data.model.HabitType
 import com.regimen.app.data.model.MedLogStatus
 import kotlinx.coroutines.flow.Flow
 
@@ -15,6 +19,8 @@ class RegimenRepository(
     private val medicationDao = database.medicationDao()
     private val scheduleDao = database.medScheduleDao()
     private val logDao = database.medLogDao()
+    private val habitDao = database.habitDao()
+    private val habitLogDao = database.habitLogDao()
 
     fun observeAllMedications(): Flow<List<Medication>> = medicationDao.observeAll()
 
@@ -24,6 +30,18 @@ class RegimenRepository(
         logDao.observeLogsInRange(startMillis, endMillis)
 
     fun observeTotalLogCount(): Flow<Int> = logDao.observeAllCount()
+
+    fun observeActiveHabits(): Flow<List<Habit>> = habitDao.observeActive()
+
+    fun observeAllHabits(): Flow<List<Habit>> = habitDao.observeAll()
+
+    fun observeHabitLogsFrom(startEpochDay: Long): Flow<List<HabitLog>> =
+        habitLogDao.observeLogsFrom(startEpochDay)
+
+    fun observeHabitLogsForHabit(habitId: Long): Flow<List<HabitLog>> =
+        habitLogDao.observeLogsForHabit(habitId)
+
+    fun observeTotalHabitLogCount(): Flow<Int> = habitLogDao.observeAllCount()
 
     suspend fun saveMedicationWithSchedules(
         medication: Medication,
@@ -384,5 +402,165 @@ class RegimenRepository(
         val schedules = scheduleDao.getByMedId(medId)
         schedules.forEach { alarmCoordinator.cancelAllForSchedule(it.id) }
         medicationDao.deleteById(medId)
+    }
+
+    suspend fun saveHabit(habit: Habit): Long {
+        val cleanName = habit.name.trim()
+        val cleanUnit = habit.unit?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanTarget = if (habit.type == HabitType.NUMERIC) {
+            (habit.targetValue ?: 1.0).coerceAtLeast(0.1)
+        } else {
+            habit.targetValue?.takeIf { it > 0.0 }
+        }
+        val cleanFrequencyTarget = habit.frequencyTarget.coerceIn(1, 7)
+
+        return database.withTransaction {
+            if (habit.id == 0L) {
+                val sortOrder = if (habit.sortOrder > 0) habit.sortOrder else habitDao.getNextSortOrder()
+                habitDao.insert(
+                    habit.copy(
+                        name = cleanName,
+                        targetValue = cleanTarget,
+                        unit = cleanUnit,
+                        frequencyTarget = cleanFrequencyTarget,
+                        sortOrder = sortOrder
+                    )
+                )
+            } else {
+                val updated = habit.copy(
+                    name = cleanName,
+                    targetValue = cleanTarget,
+                    unit = cleanUnit,
+                    frequencyTarget = cleanFrequencyTarget
+                )
+                habitDao.update(updated)
+                updated.id
+            }
+        }
+    }
+
+    suspend fun setHabitArchived(habitId: Long, isArchived: Boolean) {
+        database.withTransaction {
+            habitDao.setArchived(habitId, isArchived)
+        }
+    }
+
+    suspend fun deleteHabit(habitId: Long) {
+        database.withTransaction {
+            habitDao.deleteById(habitId)
+        }
+    }
+
+    suspend fun toggleYesNoHabit(
+        habitId: Long,
+        dateEpochDay: Long,
+        nowMillis: Long = System.currentTimeMillis()
+    ) {
+        database.withTransaction {
+            habitDao.getById(habitId) ?: return@withTransaction
+            val existing = habitLogDao.getByHabitAndDate(habitId, dateEpochDay)
+            val nextCompleted = !(existing?.completed ?: false)
+            val nextValue = if (nextCompleted) 1.0 else 0.0
+
+            if (existing == null) {
+                habitLogDao.insert(
+                    HabitLog(
+                        habitId = habitId,
+                        dateEpochDay = dateEpochDay,
+                        value = nextValue,
+                        completed = nextCompleted,
+                        source = HabitLogSource.MANUAL,
+                        updatedAt = nowMillis
+                    )
+                )
+            } else {
+                habitLogDao.update(
+                    existing.copy(
+                        value = nextValue,
+                        completed = nextCompleted,
+                        source = HabitLogSource.MANUAL,
+                        updatedAt = nowMillis
+                    )
+                )
+            }
+        }
+    }
+
+    suspend fun updateNumericHabitValue(
+        habitId: Long,
+        dateEpochDay: Long,
+        newValue: Double,
+        nowMillis: Long = System.currentTimeMillis()
+    ) {
+        val safeValue = newValue.coerceAtLeast(0.0)
+        database.withTransaction {
+            val habit = habitDao.getById(habitId) ?: return@withTransaction
+            val target = (habit.targetValue ?: 1.0).coerceAtLeast(0.1)
+            val isCompleted = safeValue >= target
+            val existing = habitLogDao.getByHabitAndDate(habitId, dateEpochDay)
+
+            if (existing == null) {
+                habitLogDao.insert(
+                    HabitLog(
+                        habitId = habitId,
+                        dateEpochDay = dateEpochDay,
+                        value = safeValue,
+                        completed = isCompleted,
+                        source = HabitLogSource.MANUAL,
+                        updatedAt = nowMillis
+                    )
+                )
+            } else {
+                habitLogDao.update(
+                    existing.copy(
+                        value = safeValue,
+                        completed = isCompleted,
+                        source = HabitLogSource.MANUAL,
+                        updatedAt = nowMillis
+                    )
+                )
+            }
+        }
+    }
+
+    suspend fun upsertHealthConnectHabitLog(
+        habitId: Long,
+        dateEpochDay: Long,
+        value: Double,
+        completed: Boolean,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Boolean {
+        return database.withTransaction {
+            val existing = habitLogDao.getByHabitAndDate(habitId, dateEpochDay)
+            if (existing?.source == HabitLogSource.MANUAL) {
+                return@withTransaction false
+            }
+            if (existing != null && existing.value == value && existing.completed == completed) {
+                return@withTransaction false
+            }
+
+            if (existing == null) {
+                habitLogDao.insert(
+                    HabitLog(
+                        habitId = habitId,
+                        dateEpochDay = dateEpochDay,
+                        value = value,
+                        completed = completed,
+                        source = HabitLogSource.HEALTH_CONNECT,
+                        updatedAt = nowMillis
+                    )
+                )
+            } else {
+                habitLogDao.update(
+                    existing.copy(
+                        value = value,
+                        completed = completed,
+                        source = HabitLogSource.HEALTH_CONNECT,
+                        updatedAt = nowMillis
+                    )
+                )
+            }
+            true
+        }
     }
 }

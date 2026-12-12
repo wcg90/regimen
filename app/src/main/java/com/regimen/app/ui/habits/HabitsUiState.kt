@@ -1,0 +1,28 @@
+package com.regimen.app.ui.habits
+
+import com.regimen.app.data.entity.Habit
+import com.regimen.app.data.entity.HabitLog
+import com.regimen.app.data.model.HabitLogSource
+import com.regimen.app.domain.HabitStats
+
+data class HabitItemUi(
+    val habit: Habit,
+    val todayLog: HabitLog?,
+    val stats: HabitStats
+) {
+    val isCompletedToday: Boolean get() = todayLog?.completed == true
+    val todayValue: Double get() = todayLog?.value ?: 0.0
+    val isFromHealthConnectToday: Boolean get() = todayLog?.source == HabitLogSource.HEALTH_CONNECT
+}
+
+data class HabitsUiState(
+    val dateLabel: String = "",
+    val activeHabits: List<HabitItemUi> = emptyList(),
+    val archivedHabits: List<Habit> = emptyList(),
+    val completedTodayCount: Int = 0,
+    val totalActiveCount: Int = 0,
+    val isHealthConnectSupported: Boolean = false,
+    val hasHealthConnectPermissions: Boolean = false,
+    val isSyncingHealthConnect: Boolean = false,
+    val healthConnectStatusMessage: String? = null
+)

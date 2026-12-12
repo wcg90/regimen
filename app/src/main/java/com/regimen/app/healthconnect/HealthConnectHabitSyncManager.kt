@@ -1,0 +1,278 @@
+package com.regimen.app.healthconnect
+
+import android.content.Context
+import android.health.connect.HealthConnectException
+import android.health.connect.HealthConnectManager
+import android.health.connect.ReadRecordsRequestUsingFilters
+import android.health.connect.ReadRecordsResponse
+import android.health.connect.TimeInstantRangeFilter
+import android.health.connect.datatypes.ExerciseSessionRecord
+import android.health.connect.datatypes.ExerciseSessionType
+import android.health.connect.datatypes.Record
+import android.health.connect.datatypes.StepsRecord
+import android.health.connect.datatypes.WeightRecord
+import android.os.Build
+import android.os.OutcomeReceiver
+import androidx.annotation.RequiresApi
+import com.regimen.app.data.RegimenDatabase
+import com.regimen.app.data.RegimenRepository
+import com.regimen.app.data.model.HealthConnectMetric
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asExecutor
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.time.Duration
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+data class HealthConnectSyncResult(
+    val supported: Boolean,
+    val updatedCount: Int,
+    val message: String? = null
+)
+
+class HealthConnectHabitSyncManager(
+    private val context: Context,
+    private val database: RegimenDatabase,
+    private val repository: RegimenRepository
+) {
+    private val appContext = context.applicationContext
+    private val syncMutex = Mutex()
+
+    @Volatile
+    private var lastAutoSyncAtMillis: Long = 0L
+
+    suspend fun syncRecentDays(
+        days: Int = 3,
+        requireBackgroundPermission: Boolean = false,
+        force: Boolean = false
+    ): HealthConnectSyncResult = syncMutex.withLock {
+        if (!HealthConnectPermissions.isSupported(appContext)) {
+            return@withLock HealthConnectSyncResult(
+                supported = false,
+                updatedCount = 0,
+                message = "Health Connect platform API requires Android 14+"
+            )
+        }
+
+        if (requireBackgroundPermission &&
+            !HealthConnectPermissions.hasBackgroundReadPermission(appContext)
+        ) {
+            return@withLock HealthConnectSyncResult(
+                supported = true,
+                updatedCount = 0,
+                message = "Background Health Connect read permission not granted"
+            )
+        }
+
+        val now = System.currentTimeMillis()
+        if (!force && (now - lastAutoSyncAtMillis) < THROTTLE_MILLIS) {
+            return@withLock HealthConnectSyncResult(
+                supported = true,
+                updatedCount = 0
+            )
+        }
+
+        val habits = database.habitDao().getActiveHealthConnectHabits()
+        if (habits.isEmpty()) {
+            lastAutoSyncAtMillis = now
+            return@withLock HealthConnectSyncResult(
+                supported = true,
+                updatedCount = 0
+            )
+        }
+
+        val zone = ZoneId.systemDefault()
+        val today = LocalDate.now(zone)
+        val startDate = today.minusDays((days - 1).coerceAtLeast(0).toLong())
+        val startInstant = startDate.atStartOfDay(zone).toInstant()
+        val endInstant = today.plusDays(1).atStartOfDay(zone).toInstant()
+
+        val neededMetrics = habits.map { it.healthConnectMetric }.toSet()
+
+        val weights = if (HealthConnectMetric.WEIGHT in neededMetrics &&
+            HealthConnectPermissions.hasPermission(appContext, HealthConnectPermissions.READ_WEIGHT)
+        ) {
+            readWeightSamples(startInstant, endInstant, zone)
+        } else {
+            emptyList()
+        }
+
+        val steps = if (HealthConnectMetric.STEPS in neededMetrics &&
+            HealthConnectPermissions.hasPermission(appContext, HealthConnectPermissions.READ_STEPS)
+        ) {
+            readStepsSamples(startInstant, endInstant, zone)
+        } else {
+            emptyList()
+        }
+
+        val walks = if (HealthConnectMetric.WALK_SESSION in neededMetrics &&
+            HealthConnectPermissions.hasPermission(appContext, HealthConnectPermissions.READ_EXERCISE)
+        ) {
+            readWalkSamples(startInstant, endInstant, zone)
+        } else {
+            emptyList()
+        }
+
+        var updatedCount = 0
+        for (habit in habits) {
+            if (!HealthConnectPermissions.hasPermissionForMetric(appContext, habit.healthConnectMetric)) {
+                continue
+            }
+            var cursor = startDate
+            while (!cursor.isAfter(today)) {
+                val evaluation = HealthConnectEvaluator.evaluateForHabit(
+                    habit = habit,
+                    date = cursor,
+                    weights = weights,
+                    steps = steps,
+                    walks = walks
+                )
+                if (evaluation != null) {
+                    val applied = repository.upsertHealthConnectHabitLog(
+                        habitId = evaluation.habitId,
+                        dateEpochDay = evaluation.dateEpochDay,
+                        value = evaluation.value,
+                        completed = evaluation.completed
+                    )
+                    if (applied) updatedCount++
+                }
+                cursor = cursor.plusDays(1)
+            }
+        }
+
+        lastAutoSyncAtMillis = now
+        HealthConnectSyncResult(
+            supported = true,
+            updatedCount = updatedCount,
+            message = if (updatedCount > 0) {
+                "Synced $updatedCount habit update(s) from Health Connect"
+            } else {
+                "Health Connect up to date"
+            }
+        )
+    }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private suspend fun readWeightSamples(
+        start: Instant,
+        end: Instant,
+        zone: ZoneId
+    ): List<HcWeightSample> {
+        val records = readAllPages(WeightRecord::class.java, start, end)
+        return records.map { record ->
+            val recordZone = record.zoneOffset ?: zone
+            val localDate = record.time.atZone(recordZone).toLocalDate()
+            HcWeightSample(
+                date = localDate,
+                timeMillis = record.time.toEpochMilli(),
+                grams = record.weight.inGrams
+            )
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private suspend fun readStepsSamples(
+        start: Instant,
+        end: Instant,
+        zone: ZoneId
+    ): List<HcStepsSample> {
+        val records = readAllPages(StepsRecord::class.java, start, end)
+        return records.map { record ->
+            val recordZone = record.startZoneOffset ?: zone
+            val localDate = record.startTime.atZone(recordZone).toLocalDate()
+            HcStepsSample(
+                date = localDate,
+                count = record.count
+            )
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private suspend fun readWalkSamples(
+        start: Instant,
+        end: Instant,
+        zone: ZoneId
+    ): List<HcWalkSessionSample> {
+        val records = readAllPages(ExerciseSessionRecord::class.java, start, end)
+        return records
+            .filter { it.exerciseType == ExerciseSessionType.EXERCISE_SESSION_TYPE_WALKING }
+            .map { record ->
+                val recordZone = record.startZoneOffset ?: zone
+                val localDate = record.startTime.atZone(recordZone).toLocalDate()
+                val durationMinutes = Duration.between(record.startTime, record.endTime)
+                    .toMillis()
+                    .coerceAtLeast(0L) / 60_000.0
+                HcWalkSessionSample(
+                    date = localDate,
+                    durationMinutes = durationMinutes
+                )
+            }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private suspend fun <T : Record> readAllPages(
+        recordClass: Class<T>,
+        start: Instant,
+        end: Instant
+    ): List<T> {
+        val manager = appContext.getSystemService(HealthConnectManager::class.java)
+            ?: return emptyList()
+        val timeFilter = TimeInstantRangeFilter.Builder()
+            .setStartTime(start)
+            .setEndTime(end)
+            .build()
+
+        val all = mutableListOf<T>()
+        var pageToken: Long? = null
+
+        do {
+            val builder = ReadRecordsRequestUsingFilters.Builder(recordClass)
+                .setTimeRangeFilter(timeFilter)
+                .setPageSize(1000)
+            if (pageToken != null) {
+                builder.setPageToken(pageToken)
+            }
+
+            val response = readPage(manager, builder.build())
+            all.addAll(response.records)
+            val next = response.nextPageToken
+            pageToken = if (next > 0L) next else null
+        } while (pageToken != null)
+
+        return all
+    }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private suspend fun <T : Record> readPage(
+        manager: HealthConnectManager,
+        request: ReadRecordsRequestUsingFilters<T>
+    ): ReadRecordsResponse<T> = suspendCancellableCoroutine { continuation ->
+        val executor = Dispatchers.IO.asExecutor()
+        manager.readRecords(
+            request,
+            executor,
+            object : OutcomeReceiver<ReadRecordsResponse<T>, HealthConnectException> {
+                override fun onResult(result: ReadRecordsResponse<T>) {
+                    if (continuation.isActive) {
+                        continuation.resume(result)
+                    }
+                }
+
+                override fun onError(error: HealthConnectException) {
+                    if (continuation.isActive) {
+                        continuation.resumeWithException(error)
+                    }
+                }
+            }
+        )
+    }
+
+    companion object {
+        private const val THROTTLE_MILLIS = 60_000L
+    }
+}

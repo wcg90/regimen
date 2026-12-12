@@ -7,6 +7,7 @@ import com.regimen.app.backup.BackupManager
 import com.regimen.app.backup.DailyAutoBackupScheduler
 import com.regimen.app.data.RegimenDatabase
 import com.regimen.app.data.RegimenRepository
+import com.regimen.app.healthconnect.HealthConnectHabitSyncManager
 import com.regimen.app.ui.theme.ThemePreferences
 
 class AppContainer(context: Context) {
@@ -43,6 +44,14 @@ class AppContainer(context: Context) {
             context = appContext,
             preferences = autoBackupPreferences,
             backupManager = backupManager
+        )
+    }
+
+    val healthConnectSyncManager: HealthConnectHabitSyncManager by lazy {
+        HealthConnectHabitSyncManager(
+            context = appContext,
+            database = database,
+            repository = repository
         )
     }
 

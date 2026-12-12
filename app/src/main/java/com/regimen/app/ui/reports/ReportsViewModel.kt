@@ -99,7 +99,7 @@ class ReportsViewModel(
             busyState.value = false
             statusState.value = result.fold(
                 onSuccess = { summary ->
-                    "Backup exported: ${summary.medicationCount} meds, ${summary.scheduleCount} schedules, ${summary.logCount} logs."
+                    "Backup exported: ${summary.medicationCount} meds, ${summary.habitCount} habits, ${summary.logCount + summary.habitLogCount} logs."
                 },
                 onFailure = { error ->
                     "Export failed: ${error.message ?: "Unknown error"}"
@@ -116,7 +116,7 @@ class ReportsViewModel(
             busyState.value = false
             statusState.value = result.fold(
                 onSuccess = { summary ->
-                    "Backup restored: ${summary.medicationCount} meds, ${summary.scheduleCount} schedules, ${summary.logCount} logs."
+                    "Backup restored: ${summary.medicationCount} meds, ${summary.habitCount} habits, ${summary.logCount + summary.habitLogCount} logs."
                 },
                 onFailure = { error ->
                     "Restore failed: ${error.message ?: "Invalid backup file"}"

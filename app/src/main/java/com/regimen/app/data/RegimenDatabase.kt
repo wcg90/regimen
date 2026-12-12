@@ -5,9 +5,15 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+import com.regimen.app.data.dao.HabitDao
+import com.regimen.app.data.dao.HabitLogDao
 import com.regimen.app.data.dao.MedLogDao
 import com.regimen.app.data.dao.MedScheduleDao
 import com.regimen.app.data.dao.MedicationDao
+import com.regimen.app.data.entity.Habit
+import com.regimen.app.data.entity.HabitLog
 import com.regimen.app.data.entity.MedLog
 import com.regimen.app.data.entity.MedSchedule
 import com.regimen.app.data.entity.Medication
@@ -16,9 +22,11 @@ import com.regimen.app.data.entity.Medication
     entities = [
         Medication::class,
         MedSchedule::class,
-        MedLog::class
+        MedLog::class,
+        Habit::class,
+        HabitLog::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -26,8 +34,58 @@ abstract class RegimenDatabase : RoomDatabase() {
     abstract fun medicationDao(): MedicationDao
     abstract fun medScheduleDao(): MedScheduleDao
     abstract fun medLogDao(): MedLogDao
+    abstract fun habitDao(): HabitDao
+    abstract fun habitLogDao(): HabitLogDao
 
     companion object {
+        val MIGRATION_1_2: Migration = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `habits` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `type` TEXT NOT NULL,
+                        `targetValue` REAL,
+                        `unit` TEXT,
+                        `frequencyType` TEXT NOT NULL,
+                        `frequencyTarget` INTEGER NOT NULL,
+                        `healthConnectMetric` TEXT NOT NULL,
+                        `sortOrder` INTEGER NOT NULL,
+                        `isArchived` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `habit_logs` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `habitId` INTEGER NOT NULL,
+                        `dateEpochDay` INTEGER NOT NULL,
+                        `value` REAL NOT NULL,
+                        `completed` INTEGER NOT NULL,
+                        `source` TEXT NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        FOREIGN KEY(`habitId`) REFERENCES `habits`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE UNIQUE INDEX IF NOT EXISTS `index_habit_logs_habitId_dateEpochDay`
+                    ON `habit_logs` (`habitId`, `dateEpochDay`)
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE INDEX IF NOT EXISTS `index_habit_logs_dateEpochDay`
+                    ON `habit_logs` (`dateEpochDay`)
+                    """.trimIndent()
+                )
+            }
+        }
+
         @Volatile
         private var instance: RegimenDatabase? = null
 
@@ -37,7 +95,10 @@ abstract class RegimenDatabase : RoomDatabase() {
                     context.applicationContext,
                     RegimenDatabase::class.java,
                     "regimen.db"
-                ).build().also { instance = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build()
+                    .also { instance = it }
             }
         }
     }
