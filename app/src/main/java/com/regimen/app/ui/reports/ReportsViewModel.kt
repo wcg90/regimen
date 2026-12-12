@@ -18,6 +18,8 @@ import com.regimen.app.domain.ComplianceReport
 import com.regimen.app.domain.ComplianceReportCalculator
 import com.regimen.app.domain.ReportWindow
 import com.regimen.app.export.RegimenReportFormatter
+import com.regimen.app.healthconnect.HealthConnectHabitSyncManager
+import com.regimen.app.healthconnect.HealthConnectPermissions
 import com.regimen.app.ui.theme.ThemeMode
 import com.regimen.app.ui.theme.ThemePreferences
 import com.regimen.app.ui.theme.ThemeSettings
@@ -43,6 +45,11 @@ data class ReportsUiState(
     val scheduleCount: Int = 0,
     val logCount: Int = 0,
     val canScheduleExactAlarms: Boolean = true,
+    val isHealthConnectSupported: Boolean = false,
+    val hasAnyHealthConnectPermission: Boolean = false,
+    val hasHealthConnectHistoryPermission: Boolean = false,
+    val isBackfillingHealthConnect: Boolean = false,
+    val backfillStatusMessage: String? = null,
     val themeSettings: ThemeSettings = ThemeSettings(),
     val autoBackupSettings: AutoBackupSettings = AutoBackupSettings(),
     val isBusy: Boolean = false,
@@ -51,17 +58,24 @@ data class ReportsUiState(
 )
 
 class ReportsViewModel(
+    private val appContext: Context,
     private val database: RegimenDatabase,
     private val repository: RegimenRepository,
     private val backupManager: BackupManager,
     private val autoBackupPreferences: AutoBackupPreferences,
     private val dailyAutoBackupScheduler: DailyAutoBackupScheduler,
+    private val healthConnectSyncManager: HealthConnectHabitSyncManager,
     private val alarmScheduler: AlarmScheduler,
     private val themePreferences: ThemePreferences
 ) : ViewModel() {
 
     private val selectedWindowState = MutableStateFlow(ReportWindow.DAYS_7)
     private val exactAlarmState = MutableStateFlow(alarmScheduler.canScheduleExactAlarms())
+    private val hcSupportedState = MutableStateFlow(HealthConnectPermissions.isSupported(appContext))
+    private val hcAnyPermState = MutableStateFlow(HealthConnectPermissions.hasAnyCorePermission(appContext))
+    private val hcHistoryPermState = MutableStateFlow(HealthConnectPermissions.hasHistoryReadPermission(appContext))
+    private val hcBackfillingState = MutableStateFlow(false)
+    private val hcBackfillStatusState = MutableStateFlow<String?>(null)
     private val busyState = MutableStateFlow(false)
     private val autoBackupRunningState = MutableStateFlow(false)
     private val statusState = MutableStateFlow<String?>(null)
@@ -77,14 +91,33 @@ class ReportsViewModel(
         }
     }
 
+    private val hcFlagsFlow = combine(
+        hcSupportedState,
+        hcAnyPermState,
+        hcHistoryPermState,
+        hcBackfillingState,
+        hcBackfillStatusState
+    ) { supported, anyPerm, historyPerm, backfilling, backfillStatus ->
+        HcReportFlags(supported, anyPerm, historyPerm, backfilling, backfillStatus)
+    }
+
     private val flagsFlow = combine(
         selectedWindowState,
         exactAlarmState,
         busyState,
         autoBackupRunningState,
-        statusState
-    ) { window, exact, busy, autoRunning, status ->
-        ReportFlags(window, exact, busy, autoRunning, status)
+        statusState,
+        hcFlagsFlow
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        ReportFlags(
+            window = values[0] as ReportWindow,
+            exactAlarms = values[1] as Boolean,
+            busy = values[2] as Boolean,
+            autoRunning = values[3] as Boolean,
+            status = values[4] as String?,
+            hcFlags = values[5] as HcReportFlags
+        )
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -128,6 +161,11 @@ class ReportsViewModel(
                 scheduleCount = snapshot.schedules.size,
                 logCount = totalMedLogs,
                 canScheduleExactAlarms = flags.exactAlarms,
+                isHealthConnectSupported = flags.hcFlags.supported,
+                hasAnyHealthConnectPermission = flags.hcFlags.anyPermission,
+                hasHealthConnectHistoryPermission = flags.hcFlags.historyPermission,
+                isBackfillingHealthConnect = flags.hcFlags.backfilling,
+                backfillStatusMessage = flags.hcFlags.backfillStatus,
                 themeSettings = theme,
                 autoBackupSettings = autoBackup,
                 isBusy = flags.busy,
@@ -146,6 +184,26 @@ class ReportsViewModel(
 
     fun refreshPermissions() {
         exactAlarmState.value = alarmScheduler.canScheduleExactAlarms()
+        hcSupportedState.value = HealthConnectPermissions.isSupported(appContext)
+        hcAnyPermState.value = HealthConnectPermissions.hasAnyCorePermission(appContext)
+        hcHistoryPermState.value = HealthConnectPermissions.hasHistoryReadPermission(appContext)
+    }
+
+    fun runHealthConnectBackfill(daysBack: Int) {
+        viewModelScope.launch {
+            hcBackfillingState.value = true
+            hcBackfillStatusState.value = null
+            val result = runCatching {
+                healthConnectSyncManager.backfillRange(daysBack)
+            }
+            hcBackfillingState.value = false
+            hcBackfillStatusState.value = result.fold(
+                onSuccess = { it.message },
+                onFailure = { error ->
+                    "Historical backfill failed: ${error.message ?: "Unknown error"}"
+                }
+            )
+        }
     }
 
     fun selectWindow(window: ReportWindow) {
@@ -356,25 +414,36 @@ class ReportsViewModel(
         val habitLogs: List<com.regimen.app.data.entity.HabitLog>
     )
 
+    private data class HcReportFlags(
+        val supported: Boolean,
+        val anyPermission: Boolean,
+        val historyPermission: Boolean,
+        val backfilling: Boolean,
+        val backfillStatus: String?
+    )
+
     private data class ReportFlags(
         val window: ReportWindow,
         val exactAlarms: Boolean,
         val busy: Boolean,
         val autoRunning: Boolean,
-        val status: String?
+        val status: String?,
+        val hcFlags: HcReportFlags
     )
 
     companion object {
-        fun factory(container: AppContainer): ViewModelProvider.Factory =
+        fun factory(appContext: Context, container: AppContainer): ViewModelProvider.Factory =
             object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T {
                     return ReportsViewModel(
+                        appContext = appContext.applicationContext,
                         database = container.database,
                         repository = container.repository,
                         backupManager = container.backupManager,
                         autoBackupPreferences = container.autoBackupPreferences,
                         dailyAutoBackupScheduler = container.dailyAutoBackupScheduler,
+                        healthConnectSyncManager = container.healthConnectSyncManager,
                         alarmScheduler = container.alarmScheduler,
                         themePreferences = container.themePreferences
                     ) as T

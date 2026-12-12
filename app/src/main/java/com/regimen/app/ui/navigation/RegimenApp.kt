@@ -96,7 +96,8 @@ fun RegimenApp(
                     viewModel = reportsViewModel,
                     hasNotificationPermission = hasNotificationPermission,
                     onRequestNotificationPermission = onRequestNotificationPermission,
-                    onRequestExactAlarmPermission = onRequestExactAlarmPermission
+                    onRequestExactAlarmPermission = onRequestExactAlarmPermission,
+                    onRequestHealthConnectPermissions = onRequestHealthConnectPermissions
                 )
             }
         }

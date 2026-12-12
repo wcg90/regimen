@@ -45,7 +45,7 @@ class MainActivity : ComponentActivity() {
                 factory = HabitsViewModel.factory(applicationContext, container)
             )
             val reportsViewModel: ReportsViewModel = viewModel(
-                factory = ReportsViewModel.factory(container)
+                factory = ReportsViewModel.factory(applicationContext, container)
             )
 
             var hasNotificationPermission by remember {
@@ -63,6 +63,7 @@ class MainActivity : ComponentActivity() {
                 contract = ActivityResultContracts.RequestMultiplePermissions()
             ) {
                 habitsViewModel.refreshHealthConnectStatus()
+                reportsViewModel.refreshPermissions()
                 habitsViewModel.syncNow()
             }
 

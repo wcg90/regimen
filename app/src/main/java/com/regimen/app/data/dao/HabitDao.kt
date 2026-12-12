@@ -40,6 +40,9 @@ interface HabitDao {
     @Query("UPDATE habits SET isArchived = :isArchived WHERE id = :id")
     suspend fun setArchived(id: Long, isArchived: Boolean)
 
+    @Query("UPDATE habits SET createdAt = :createdAt WHERE id = :id AND createdAt > :createdAt")
+    suspend fun updateCreatedAtIfEarlier(id: Long, createdAt: Long)
+
     @Query("DELETE FROM habits WHERE id = :id")
     suspend fun deleteById(id: Long)
 

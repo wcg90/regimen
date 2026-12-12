@@ -190,6 +190,10 @@ fun HabitEditorDialog(
                                             if (unit.isBlank()) unit = "min"
                                             if (targetText == "8000") targetText = "30"
                                         }
+                                        HealthConnectMetric.BLOOD_PRESSURE -> {
+                                            if (unit.isBlank()) unit = "readings"
+                                            if (targetText.isBlank() || targetText == "8000") targetText = "1"
+                                        }
                                         HealthConnectMetric.NONE -> Unit
                                     }
                                 }

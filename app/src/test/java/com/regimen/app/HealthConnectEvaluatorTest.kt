@@ -136,4 +136,98 @@ class HealthConnectEvaluatorTest {
             )
         )
     }
+
+    @Test
+    fun bloodPressureEvaluationHandlesYesNoAndNumericReadingsCount() {
+        val yesNoBp = Habit(
+            id = 4L,
+            name = "Check Blood Pressure",
+            type = HabitType.YES_NO,
+            healthConnectMetric = HealthConnectMetric.BLOOD_PRESSURE
+        )
+        val numericBp = Habit(
+            id = 5L,
+            name = "BP Readings",
+            type = HabitType.NUMERIC,
+            targetValue = 2.0,
+            unit = "readings",
+            healthConnectMetric = HealthConnectMetric.BLOOD_PRESSURE
+        )
+        val readings = listOf(
+            HcBloodPressureSample(date = date, timeMillis = 1_000L),
+            HcBloodPressureSample(date = date, timeMillis = 2_000L),
+            HcBloodPressureSample(date = date.minusDays(1), timeMillis = 500L)
+        )
+
+        val yesNoEval = HealthConnectEvaluator.evaluateForHabit(
+            habit = yesNoBp,
+            date = date,
+            weights = emptyList(),
+            steps = emptyList(),
+            walks = emptyList(),
+            bloodPressures = readings
+        )
+        assertNotNull(yesNoEval)
+        assertEquals(1.0, yesNoEval!!.value, 0.01)
+        assertTrue(yesNoEval.completed)
+
+        val numericEval = HealthConnectEvaluator.evaluateForHabit(
+            habit = numericBp,
+            date = date,
+            weights = emptyList(),
+            steps = emptyList(),
+            walks = emptyList(),
+            bloodPressures = readings
+        )
+        assertNotNull(numericEval)
+        assertEquals(2.0, numericEval!!.value, 0.01)
+        assertTrue(numericEval.completed)
+
+        val partialEval = HealthConnectEvaluator.evaluateForHabit(
+            habit = numericBp,
+            date = date.minusDays(1),
+            weights = emptyList(),
+            steps = emptyList(),
+            walks = emptyList(),
+            bloodPressures = readings
+        )
+        assertNotNull(partialEval)
+        assertEquals(1.0, partialEval!!.value, 0.01)
+        assertFalse(partialEval.completed)
+
+        val emptyEval = HealthConnectEvaluator.evaluateForHabit(
+            habit = yesNoBp,
+            date = date.minusDays(3),
+            weights = emptyList(),
+            steps = emptyList(),
+            walks = emptyList(),
+            bloodPressures = readings
+        )
+        assertNull(emptyEval)
+    }
+
+    @Test
+    fun buildDateChunksSplitsRangeIntoContiguous30DayChunks() {
+        val chunks30 = HealthConnectEvaluator.buildDateChunks(daysBack = 30, today = date)
+        assertEquals(1, chunks30.size)
+        assertEquals(date.minusDays(29), chunks30.first().startDate)
+        assertEquals(date, chunks30.first().endDate)
+
+        val chunks90 = HealthConnectEvaluator.buildDateChunks(daysBack = 90, today = date)
+        assertEquals(3, chunks90.size)
+        assertEquals(date.minusDays(89), chunks90.first().startDate)
+        assertEquals(date, chunks90.last().endDate)
+        for (i in 0 until chunks90.lastIndex) {
+            assertEquals(chunks90[i].endDate.plusDays(1), chunks90[i + 1].startDate)
+        }
+
+        val chunks365 = HealthConnectEvaluator.buildDateChunks(daysBack = 365, today = date)
+        assertEquals(13, chunks365.size)
+        assertEquals(date.minusDays(364), chunks365.first().startDate)
+        assertEquals(date, chunks365.last().endDate)
+        for (chunk in chunks365) {
+            val span = chunk.endDate.toEpochDay() - chunk.startDate.toEpochDay() + 1
+            assertTrue(span in 1..30)
+        }
+    }
 }

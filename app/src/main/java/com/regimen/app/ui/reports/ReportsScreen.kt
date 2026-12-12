@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Schedule
@@ -87,6 +88,7 @@ fun ReportsScreen(
     hasNotificationPermission: Boolean,
     onRequestNotificationPermission: () -> Unit,
     onRequestExactAlarmPermission: () -> Unit,
+    onRequestHealthConnectPermissions: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -94,6 +96,7 @@ fun ReportsScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var pendingRestoreUri by remember { mutableStateOf<Uri?>(null) }
     var showAutoBackupTimePicker by remember { mutableStateOf(false) }
+    var showBackfillPicker by remember { mutableStateOf(false) }
 
     val exportCsvLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/csv")
@@ -309,6 +312,56 @@ fun ReportsScreen(
                             actionLabel = "Configure",
                             onAction = onRequestExactAlarmPermission
                         )
+                        if (state.isHealthConnectSupported) {
+                            HorizontalDivider()
+                            PermissionRow(
+                                label = "Health Connect Access",
+                                granted = state.hasAnyHealthConnectPermission,
+                                actionLabel = "Connect",
+                                onAction = onRequestHealthConnectPermissions
+                            )
+                            if (state.hasAnyHealthConnectPermission && !state.hasHealthConnectHistoryPermission) {
+                                Text(
+                                    text = "History access (READ_HEALTH_DATA_HISTORY) is not granted yet — backfill is limited to 30 days until enabled in Health Connect.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (state.isBackfillingHealthConnect) {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilledTonalButton(
+                                    onClick = { showBackfillPicker = true },
+                                    enabled = state.hasAnyHealthConnectPermission && !state.isBackfillingHealthConnect,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.History,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Backfill History")
+                                }
+                                OutlinedButton(
+                                    onClick = onRequestHealthConnectPermissions,
+                                    enabled = !state.isBackfillingHealthConnect
+                                ) {
+                                    Text("Permissions")
+                                }
+                            }
+                            state.backfillStatusMessage?.let { message ->
+                                Text(
+                                    text = message,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -387,6 +440,21 @@ fun ReportsScreen(
                 TextButton(onClick = { showAutoBackupTimePicker = false }) {
                     Text("Cancel")
                 }
+            }
+        )
+    }
+
+    if (showBackfillPicker) {
+        BackfillRangePickerDialog(
+            hasHistoryPermission = state.hasHealthConnectHistoryPermission,
+            onDismiss = { showBackfillPicker = false },
+            onSelectDays = { days ->
+                showBackfillPicker = false
+                viewModel.runHealthConnectBackfill(days)
+            },
+            onGrantHistoryAccess = {
+                showBackfillPicker = false
+                onRequestHealthConnectPermissions()
             }
         )
     }
@@ -911,4 +979,72 @@ private fun PermissionRow(
             }
         }
     }
+}
+
+@Composable
+private fun BackfillRangePickerDialog(
+    hasHistoryPermission: Boolean,
+    onDismiss: () -> Unit,
+    onSelectDays: (Int) -> Unit,
+    onGrantHistoryAccess: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Backfill Health Connect History") },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Import past Weight, Steps, Walking Sessions, and Blood Pressure readings into linked habits without overwriting any manual logs.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Button(
+                    onClick = { onSelectDays(30) },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("30 Days")
+                }
+
+                FilledTonalButton(
+                    onClick = { onSelectDays(90) },
+                    enabled = hasHistoryPermission,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("90 Days")
+                }
+
+                FilledTonalButton(
+                    onClick = { onSelectDays(365) },
+                    enabled = hasHistoryPermission,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("1 Year (365 Days)")
+                }
+
+                if (!hasHistoryPermission) {
+                    Text(
+                        text = "Grant Health Connect History access (READ_HEALTH_DATA_HISTORY) to unlock 90-day and 1-year backfill.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.tertiary
+                    )
+                    TextButton(
+                        onClick = onGrantHistoryAccess,
+                        modifier = Modifier.align(Alignment.End)
+                    ) {
+                        Text("Grant History Access")
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
 }

@@ -61,7 +61,7 @@ class PermissionsRationaleActivity : ComponentActivity() {
                                     style = MaterialTheme.typography.titleMedium
                                 )
                                 Text(
-                                    text = "Regimen reads your Weight, Steps, and Walking Exercise Sessions locally on your device to automatically complete linked habits and keep your streak accurate.",
+                                    text = "Regimen reads your Weight, Steps, Walking Exercise Sessions, and Blood Pressure locally on your device (including optional historical backfill) to automatically complete linked habits and keep your streak accurate.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

@@ -24,6 +24,16 @@ data class HcWalkSessionSample(
     val durationMinutes: Double
 )
 
+data class HcBloodPressureSample(
+    val date: LocalDate,
+    val timeMillis: Long
+)
+
+data class DateRangeChunk(
+    val startDate: LocalDate,
+    val endDate: LocalDate
+)
+
 data class HcDailyEvaluation(
     val habitId: Long,
     val dateEpochDay: Long,
@@ -34,15 +44,37 @@ data class HcDailyEvaluation(
 object HealthConnectEvaluator {
 
     const val DEFAULT_STEPS_TARGET = 8000.0
+    const val DEFAULT_CHUNK_DAYS = 30
     private const val GRAMS_PER_KG = 1000.0
     private const val GRAMS_PER_LB = 453.59237
+
+    fun buildDateChunks(
+        daysBack: Int,
+        today: LocalDate,
+        chunkSizeDays: Int = DEFAULT_CHUNK_DAYS
+    ): List<DateRangeChunk> {
+        if (daysBack <= 0) return emptyList()
+        val safeChunkSize = chunkSizeDays.coerceAtLeast(1)
+        val overallStart = today.minusDays((daysBack - 1).toLong())
+        val chunks = mutableListOf<DateRangeChunk>()
+
+        var cursorStart = overallStart
+        while (!cursorStart.isAfter(today)) {
+            val candidateEnd = cursorStart.plusDays((safeChunkSize - 1).toLong())
+            val chunkEnd = if (candidateEnd.isAfter(today)) today else candidateEnd
+            chunks.add(DateRangeChunk(startDate = cursorStart, endDate = chunkEnd))
+            cursorStart = chunkEnd.plusDays(1)
+        }
+        return chunks
+    }
 
     fun evaluateForHabit(
         habit: Habit,
         date: LocalDate,
         weights: List<HcWeightSample>,
         steps: List<HcStepsSample>,
-        walks: List<HcWalkSessionSample>
+        walks: List<HcWalkSessionSample>,
+        bloodPressures: List<HcBloodPressureSample> = emptyList()
     ): HcDailyEvaluation? {
         if (habit.isArchived || habit.healthConnectMetric == HealthConnectMetric.NONE) {
             return null
@@ -96,6 +128,27 @@ object HealthConnectEvaluator {
                         dateEpochDay = epochDay,
                         value = totalMinutes,
                         completed = totalMinutes >= targetMinutes
+                    )
+                } else {
+                    HcDailyEvaluation(
+                        habitId = habit.id,
+                        dateEpochDay = epochDay,
+                        value = 1.0,
+                        completed = true
+                    )
+                }
+            }
+            HealthConnectMetric.BLOOD_PRESSURE -> {
+                val dailyReadings = bloodPressures.filter { it.date == date }
+                if (dailyReadings.isEmpty()) return null
+                if (habit.type == HabitType.NUMERIC) {
+                    val count = dailyReadings.size.toDouble()
+                    val target = habit.targetValue ?: 1.0
+                    HcDailyEvaluation(
+                        habitId = habit.id,
+                        dateEpochDay = epochDay,
+                        value = count,
+                        completed = count >= target
                     )
                 } else {
                     HcDailyEvaluation(

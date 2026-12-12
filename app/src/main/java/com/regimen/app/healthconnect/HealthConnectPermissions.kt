@@ -12,6 +12,7 @@ object HealthConnectPermissions {
     const val READ_WEIGHT = "android.permission.health.READ_WEIGHT"
     const val READ_STEPS = "android.permission.health.READ_STEPS"
     const val READ_EXERCISE = "android.permission.health.READ_EXERCISE"
+    const val READ_BLOOD_PRESSURE = "android.permission.health.READ_BLOOD_PRESSURE"
     const val READ_HEALTH_DATA_IN_BACKGROUND =
         "android.permission.health.READ_HEALTH_DATA_IN_BACKGROUND"
     const val READ_HEALTH_DATA_HISTORY =
@@ -21,6 +22,7 @@ object HealthConnectPermissions {
         READ_WEIGHT,
         READ_STEPS,
         READ_EXERCISE,
+        READ_BLOOD_PRESSURE,
         READ_HEALTH_DATA_IN_BACKGROUND,
         READ_HEALTH_DATA_HISTORY
     )
@@ -28,7 +30,8 @@ object HealthConnectPermissions {
     val coreMetricPermissions: Array<String> = arrayOf(
         READ_WEIGHT,
         READ_STEPS,
-        READ_EXERCISE
+        READ_EXERCISE,
+        READ_BLOOD_PRESSURE
     )
 
     fun isSupported(context: Context): Boolean {
@@ -54,12 +57,17 @@ object HealthConnectPermissions {
         return hasPermission(context, READ_HEALTH_DATA_IN_BACKGROUND)
     }
 
+    fun hasHistoryReadPermission(context: Context): Boolean {
+        return hasPermission(context, READ_HEALTH_DATA_HISTORY)
+    }
+
     fun hasPermissionForMetric(context: Context, metric: HealthConnectMetric): Boolean {
         return when (metric) {
             HealthConnectMetric.NONE -> true
             HealthConnectMetric.WEIGHT -> hasPermission(context, READ_WEIGHT)
             HealthConnectMetric.STEPS -> hasPermission(context, READ_STEPS)
             HealthConnectMetric.WALK_SESSION -> hasPermission(context, READ_EXERCISE)
+            HealthConnectMetric.BLOOD_PRESSURE -> hasPermission(context, READ_BLOOD_PRESSURE)
         }
     }
 

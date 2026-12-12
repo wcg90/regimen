@@ -6,6 +6,7 @@ import android.health.connect.HealthConnectManager
 import android.health.connect.ReadRecordsRequestUsingFilters
 import android.health.connect.ReadRecordsResponse
 import android.health.connect.TimeInstantRangeFilter
+import android.health.connect.datatypes.BloodPressureRecord
 import android.health.connect.datatypes.ExerciseSessionRecord
 import android.health.connect.datatypes.ExerciseSessionType
 import android.health.connect.datatypes.Record
@@ -16,6 +17,7 @@ import android.os.OutcomeReceiver
 import androidx.annotation.RequiresApi
 import com.regimen.app.data.RegimenDatabase
 import com.regimen.app.data.RegimenRepository
+import com.regimen.app.data.entity.Habit
 import com.regimen.app.data.model.HealthConnectMetric
 import com.regimen.app.widget.RegimenWidgetUpdater
 import kotlinx.coroutines.Dispatchers
@@ -34,6 +36,14 @@ data class HealthConnectSyncResult(
     val supported: Boolean,
     val updatedCount: Int,
     val message: String? = null
+)
+
+data class HealthConnectBackfillResult(
+    val supported: Boolean,
+    val habitsUpdatedCount: Int,
+    val logsSyncedCount: Int,
+    val daysProcessed: Int,
+    val message: String
 )
 
 class HealthConnectHabitSyncManager(
@@ -90,8 +100,124 @@ class HealthConnectHabitSyncManager(
         val zone = ZoneId.systemDefault()
         val today = LocalDate.now(zone)
         val startDate = today.minusDays((days - 1).coerceAtLeast(0).toLong())
+        val outcome = syncDateRange(
+            habits = habits,
+            startDate = startDate,
+            endDate = today,
+            zone = zone
+        )
+
+        lastAutoSyncAtMillis = now
+        if (outcome.logsSynced > 0) {
+            RegimenWidgetUpdater.refreshAll(appContext)
+        }
+        HealthConnectSyncResult(
+            supported = true,
+            updatedCount = outcome.logsSynced,
+            message = if (outcome.logsSynced > 0) {
+                "Synced ${outcome.logsSynced} habit update(s) from Health Connect"
+            } else {
+                "Health Connect up to date"
+            }
+        )
+    }
+
+    suspend fun backfillRange(daysBack: Int): HealthConnectBackfillResult = syncMutex.withLock {
+        if (!HealthConnectPermissions.isSupported(appContext)) {
+            return@withLock HealthConnectBackfillResult(
+                supported = false,
+                habitsUpdatedCount = 0,
+                logsSyncedCount = 0,
+                daysProcessed = 0,
+                message = "Health Connect platform API requires Android 14+"
+            )
+        }
+
+        val effectiveDays = if (daysBack > 30 &&
+            !HealthConnectPermissions.hasHistoryReadPermission(appContext)
+        ) {
+            30
+        } else {
+            daysBack.coerceAtLeast(1)
+        }
+
+        val habits = database.habitDao().getActiveHealthConnectHabits()
+        if (habits.isEmpty()) {
+            return@withLock HealthConnectBackfillResult(
+                supported = true,
+                habitsUpdatedCount = 0,
+                logsSyncedCount = 0,
+                daysProcessed = effectiveDays,
+                message = "No active habits linked to Health Connect."
+            )
+        }
+
+        val zone = ZoneId.systemDefault()
+        val today = LocalDate.now(zone)
+        val chunks = HealthConnectEvaluator.buildDateChunks(
+            daysBack = effectiveDays,
+            today = today,
+            chunkSizeDays = HealthConnectEvaluator.DEFAULT_CHUNK_DAYS
+        )
+
+        val updatedHabitIds = mutableSetOf<Long>()
+        val earliestSyncedDateByHabit = mutableMapOf<Long, LocalDate>()
+        var totalLogsSynced = 0
+
+        for (chunk in chunks) {
+            val chunkOutcome = syncDateRange(
+                habits = habits,
+                startDate = chunk.startDate,
+                endDate = chunk.endDate,
+                zone = zone
+            )
+            totalLogsSynced += chunkOutcome.logsSynced
+            updatedHabitIds.addAll(chunkOutcome.updatedHabitIds)
+            for ((habitId, earliest) in chunkOutcome.earliestSyncedDateByHabit) {
+                val existingEarliest = earliestSyncedDateByHabit[habitId]
+                if (existingEarliest == null || earliest.isBefore(existingEarliest)) {
+                    earliestSyncedDateByHabit[habitId] = earliest
+                }
+            }
+        }
+
+        for ((habitId, earliestDate) in earliestSyncedDateByHabit) {
+            val earliestMillis = earliestDate.atStartOfDay(zone).toInstant().toEpochMilli()
+            database.habitDao().updateCreatedAtIfEarlier(habitId, earliestMillis)
+        }
+
+        RegimenWidgetUpdater.refreshAll(appContext)
+
+        val summary = if (totalLogsSynced > 0) {
+            "Backfilled $totalLogsSynced log(s) across ${updatedHabitIds.size} habit(s) ($effectiveDays days)."
+        } else {
+            "No new Health Connect logs found in the last $effectiveDays days."
+        }
+
+        HealthConnectBackfillResult(
+            supported = true,
+            habitsUpdatedCount = updatedHabitIds.size,
+            logsSyncedCount = totalLogsSynced,
+            daysProcessed = effectiveDays,
+            message = summary
+        )
+    }
+
+    private data class RangeSyncOutcome(
+        val logsSynced: Int,
+        val updatedHabitIds: Set<Long>,
+        val earliestSyncedDateByHabit: Map<Long, LocalDate>
+    )
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private suspend fun syncDateRange(
+        habits: List<Habit>,
+        startDate: LocalDate,
+        endDate: LocalDate,
+        zone: ZoneId
+    ): RangeSyncOutcome {
         val startInstant = startDate.atStartOfDay(zone).toInstant()
-        val endInstant = today.plusDays(1).atStartOfDay(zone).toInstant()
+        val endInstant = endDate.plusDays(1).atStartOfDay(zone).toInstant()
 
         val neededMetrics = habits.map { it.healthConnectMetric }.toSet()
 
@@ -119,19 +245,31 @@ class HealthConnectHabitSyncManager(
             emptyList()
         }
 
-        var updatedCount = 0
+        val bloodPressures = if (HealthConnectMetric.BLOOD_PRESSURE in neededMetrics &&
+            HealthConnectPermissions.hasPermission(appContext, HealthConnectPermissions.READ_BLOOD_PRESSURE)
+        ) {
+            readBloodPressureSamples(startInstant, endInstant, zone)
+        } else {
+            emptyList()
+        }
+
+        var syncedCount = 0
+        val updatedHabitIds = mutableSetOf<Long>()
+        val earliestDateByHabit = mutableMapOf<Long, LocalDate>()
+
         for (habit in habits) {
             if (!HealthConnectPermissions.hasPermissionForMetric(appContext, habit.healthConnectMetric)) {
                 continue
             }
             var cursor = startDate
-            while (!cursor.isAfter(today)) {
+            while (!cursor.isAfter(endDate)) {
                 val evaluation = HealthConnectEvaluator.evaluateForHabit(
                     habit = habit,
                     date = cursor,
                     weights = weights,
                     steps = steps,
-                    walks = walks
+                    walks = walks,
+                    bloodPressures = bloodPressures
                 )
                 if (evaluation != null) {
                     val applied = repository.upsertHealthConnectHabitLog(
@@ -140,24 +278,23 @@ class HealthConnectHabitSyncManager(
                         value = evaluation.value,
                         completed = evaluation.completed
                     )
-                    if (applied) updatedCount++
+                    if (applied) {
+                        syncedCount++
+                        updatedHabitIds.add(habit.id)
+                        val prevEarliest = earliestDateByHabit[habit.id]
+                        if (prevEarliest == null || cursor.isBefore(prevEarliest)) {
+                            earliestDateByHabit[habit.id] = cursor
+                        }
+                    }
                 }
                 cursor = cursor.plusDays(1)
             }
         }
 
-        lastAutoSyncAtMillis = now
-        if (updatedCount > 0) {
-            RegimenWidgetUpdater.refreshAll(appContext)
-        }
-        HealthConnectSyncResult(
-            supported = true,
-            updatedCount = updatedCount,
-            message = if (updatedCount > 0) {
-                "Synced $updatedCount habit update(s) from Health Connect"
-            } else {
-                "Health Connect up to date"
-            }
+        return RangeSyncOutcome(
+            logsSynced = syncedCount,
+            updatedHabitIds = updatedHabitIds,
+            earliestSyncedDateByHabit = earliestDateByHabit
         )
     }
 
@@ -216,6 +353,23 @@ class HealthConnectHabitSyncManager(
                     durationMinutes = durationMinutes
                 )
             }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private suspend fun readBloodPressureSamples(
+        start: Instant,
+        end: Instant,
+        zone: ZoneId
+    ): List<HcBloodPressureSample> {
+        val records = readAllPages(BloodPressureRecord::class.java, start, end)
+        return records.map { record ->
+            val recordZone = record.zoneOffset ?: zone
+            val localDate = record.time.atZone(recordZone).toLocalDate()
+            HcBloodPressureSample(
+                date = localDate,
+                timeMillis = record.time.toEpochMilli()
+            )
+        }
     }
 
     @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
