@@ -8,7 +8,8 @@ import com.regimen.app.domain.HabitStats
 data class HabitItemUi(
     val habit: Habit,
     val todayLog: HabitLog?,
-    val stats: HabitStats
+    val stats: HabitStats,
+    val logsByEpochDay: Map<Long, HabitLog> = emptyMap()
 ) {
     val isCompletedToday: Boolean get() = todayLog?.completed == true
     val isSkippedToday: Boolean get() = todayLog?.skipped == true

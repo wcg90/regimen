@@ -52,7 +52,7 @@ class HabitsViewModel(
     @OptIn(ExperimentalCoroutinesApi::class)
     val uiState: StateFlow<HabitsUiState> = currentDateFlow.flatMapLatest { today ->
         val zone = ZoneId.systemDefault()
-        val lookbackStartEpochDay = today.minusDays(365).toEpochDay()
+        val lookbackStartEpochDay = today.minusMonths(12).withDayOfMonth(1).toEpochDay()
         val todayEpochDay = today.toEpochDay()
         val dateLabel = today.format(DateTimeFormatter.ofPattern("EEEE, MMM d", Locale.getDefault()))
 
@@ -87,7 +87,8 @@ class HabitsViewModel(
                     HabitItemUi(
                         habit = habit,
                         todayLog = todayLog,
-                        stats = stats
+                        stats = stats,
+                        logsByEpochDay = habitLogs.associateBy { it.dateEpochDay }
                     )
                 }
                 .sortedWith(
@@ -230,6 +231,43 @@ class HabitsViewModel(
             repository.unskipHabitForDate(
                 habitId = habitId,
                 dateEpochDay = LocalDate.now().toEpochDay()
+            )
+        }
+    }
+
+    fun markHabitCompletedOnDate(habitId: Long, dateEpochDay: Long) {
+        viewModelScope.launch {
+            repository.markHabitCompletedForDate(
+                habitId = habitId,
+                dateEpochDay = dateEpochDay
+            )
+        }
+    }
+
+    fun skipHabitOnDate(habitId: Long, dateEpochDay: Long) {
+        viewModelScope.launch {
+            repository.skipHabitForDate(
+                habitId = habitId,
+                dateEpochDay = dateEpochDay
+            )
+        }
+    }
+
+    fun markHabitMissedOnDate(habitId: Long, dateEpochDay: Long) {
+        viewModelScope.launch {
+            repository.markHabitMissedForDate(
+                habitId = habitId,
+                dateEpochDay = dateEpochDay
+            )
+        }
+    }
+
+    fun setNumericValueOnDate(habitId: Long, dateEpochDay: Long, value: Double) {
+        viewModelScope.launch {
+            repository.updateNumericHabitValue(
+                habitId = habitId,
+                dateEpochDay = dateEpochDay,
+                newValue = value
             )
         }
     }

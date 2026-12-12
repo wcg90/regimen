@@ -604,6 +604,73 @@ class RegimenRepository(
         onDataChanged()
     }
 
+    suspend fun markHabitCompletedForDate(
+        habitId: Long,
+        dateEpochDay: Long,
+        nowMillis: Long = System.currentTimeMillis()
+    ) {
+        database.withTransaction {
+            val habit = habitDao.getById(habitId) ?: return@withTransaction
+            val existing = habitLogDao.getByHabitAndDate(habitId, dateEpochDay)
+            val targetValue = if (habit.type == HabitType.NUMERIC) {
+                (habit.targetValue ?: 1.0).coerceAtLeast(0.1)
+            } else {
+                1.0
+            }
+            val nextValue = if (habit.type == HabitType.NUMERIC) {
+                maxOf(existing?.value ?: 0.0, targetValue)
+            } else {
+                1.0
+            }
+
+            if (existing == null) {
+                habitLogDao.insert(
+                    HabitLog(
+                        habitId = habitId,
+                        dateEpochDay = dateEpochDay,
+                        value = nextValue,
+                        completed = true,
+                        skipped = false,
+                        source = HabitLogSource.MANUAL,
+                        updatedAt = nowMillis
+                    )
+                )
+            } else {
+                habitLogDao.update(
+                    existing.copy(
+                        value = nextValue,
+                        completed = true,
+                        skipped = false,
+                        source = HabitLogSource.MANUAL,
+                        updatedAt = nowMillis
+                    )
+                )
+            }
+        }
+        onDataChanged()
+    }
+
+    suspend fun markHabitMissedForDate(
+        habitId: Long,
+        dateEpochDay: Long,
+        nowMillis: Long = System.currentTimeMillis()
+    ) {
+        database.withTransaction {
+            habitDao.getById(habitId) ?: return@withTransaction
+            val existing = habitLogDao.getByHabitAndDate(habitId, dateEpochDay) ?: return@withTransaction
+            habitLogDao.update(
+                existing.copy(
+                    value = 0.0,
+                    completed = false,
+                    skipped = false,
+                    source = HabitLogSource.MANUAL,
+                    updatedAt = nowMillis
+                )
+            )
+        }
+        onDataChanged()
+    }
+
     suspend fun upsertHealthConnectHabitLog(
         habitId: Long,
         dateEpochDay: Long,

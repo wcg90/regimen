@@ -204,13 +204,17 @@ fun HabitsScreen(
         HabitDetailSheet(
             item = item,
             onDismiss = { detailHabitId = null },
-            onSkipToday = {
-                detailHabitId = null
-                viewModel.skipHabitToday(item.habit.id)
+            onMarkDateDone = { epochDay ->
+                viewModel.markHabitCompletedOnDate(item.habit.id, epochDay)
             },
-            onUnskipToday = {
-                detailHabitId = null
-                viewModel.unskipHabitToday(item.habit.id)
+            onSkipDate = { epochDay ->
+                viewModel.skipHabitOnDate(item.habit.id, epochDay)
+            },
+            onMarkDateMissed = { epochDay ->
+                viewModel.markHabitMissedOnDate(item.habit.id, epochDay)
+            },
+            onSetNumericDateValue = { epochDay, value ->
+                viewModel.setNumericValueOnDate(item.habit.id, epochDay, value)
             },
             onEdit = {
                 detailHabitId = null

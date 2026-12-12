@@ -1,50 +1,84 @@
 package com.regimen.app.ui.habits
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.regimen.app.data.entity.Habit
+import com.regimen.app.data.entity.HabitLog
 import com.regimen.app.data.model.HabitFrequencyType
+import com.regimen.app.data.model.HabitLogSource
+import com.regimen.app.data.model.HabitType
 import com.regimen.app.data.model.HealthConnectMetric
-import com.regimen.app.domain.HeatmapCell
+import com.regimen.app.domain.HabitCalendarHelper
 import com.regimen.app.ui.meds.MedFormatters
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun HabitDetailSheet(
     item: HabitItemUi,
     onDismiss: () -> Unit,
-    onSkipToday: () -> Unit,
-    onUnskipToday: () -> Unit,
+    onMarkDateDone: (Long) -> Unit,
+    onSkipDate: (Long) -> Unit,
+    onMarkDateMissed: (Long) -> Unit,
+    onSetNumericDateValue: (Long, Double) -> Unit,
     onEdit: () -> Unit,
     onArchive: () -> Unit,
     onDelete: () -> Unit
@@ -53,6 +87,14 @@ fun HabitDetailSheet(
     val habit = item.habit
     val stats = item.stats
 
+    val today = remember { LocalDate.now() }
+    val currentMonth = remember(today) { YearMonth.from(today) }
+    val earliestMonth = remember(currentMonth) { currentMonth.minusMonths(12) }
+
+    var displayedMonth by remember(habit.id) { mutableStateOf(currentMonth) }
+    var selectedDate by remember(habit.id) { mutableStateOf(today) }
+    var showNumericDateDialog by remember(habit.id) { mutableStateOf(false) }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState
@@ -60,6 +102,7 @@ fun HabitDetailSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -116,48 +159,30 @@ fun HabitDetailSheet(
                 )
             }
 
-            OutlinedCard(
-                colors = CardDefaults.outlinedCardColors(),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "12-Week Activity",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        Text(
-                            text = "${stats.heatmap84Days.count { it.completed }} / 84 days",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    ContributionHeatmapGrid(cells = stats.heatmap84Days)
-                }
-            }
-
-            if (item.isSkippedToday) {
-                FilledTonalButton(
-                    onClick = onUnskipToday,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Undo Skip Today")
-                }
-            } else if (!item.isCompletedToday) {
-                OutlinedButton(
-                    onClick = onSkipToday,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Skip Today")
-                }
-            }
+            HabitMonthlyCalendarCard(
+                habit = habit,
+                logsByEpochDay = item.logsByEpochDay,
+                displayedMonth = displayedMonth,
+                selectedDate = selectedDate,
+                today = today,
+                canGoPrevious = displayedMonth > earliestMonth,
+                canGoNext = displayedMonth < currentMonth,
+                onPreviousMonth = {
+                    val prev = displayedMonth.minusMonths(1)
+                    displayedMonth = prev
+                    selectedDate = minOf(prev.atEndOfMonth(), today)
+                },
+                onNextMonth = {
+                    val next = displayedMonth.plusMonths(1)
+                    displayedMonth = next
+                    selectedDate = if (next == currentMonth) today else next.atDay(1)
+                },
+                onSelectDate = { date -> selectedDate = date },
+                onMarkDateDone = onMarkDateDone,
+                onSkipDate = onSkipDate,
+                onMarkDateMissed = onMarkDateMissed,
+                onOpenNumericDateDialog = { showNumericDateDialog = true }
+            )
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -194,6 +219,21 @@ fun HabitDetailSheet(
             }
         }
     }
+
+    if (showNumericDateDialog && habit.type == HabitType.NUMERIC) {
+        val selectedEpochDay = selectedDate.toEpochDay()
+        val selectedLog = item.logsByEpochDay[selectedEpochDay]
+        NumericDateValueDialog(
+            habit = habit,
+            date = selectedDate,
+            initialValue = selectedLog?.value ?: 0.0,
+            onDismiss = { showNumericDateDialog = false },
+            onConfirm = { parsed ->
+                onSetNumericDateValue(selectedEpochDay, parsed)
+                showNumericDateDialog = false
+            }
+        )
+    }
 }
 
 @Composable
@@ -224,32 +264,373 @@ private fun MetricTile(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ContributionHeatmapGrid(cells: List<HeatmapCell>) {
-    // 12 columns (weeks) x 7 rows (days), ordered chronologically left-to-right, top-to-bottom.
-    val columns = cells.chunked(7)
-    val completedColor = MaterialTheme.colorScheme.primary
-    val emptyColor = MaterialTheme.colorScheme.surfaceVariant
+private fun HabitMonthlyCalendarCard(
+    habit: Habit,
+    logsByEpochDay: Map<Long, HabitLog>,
+    displayedMonth: YearMonth,
+    selectedDate: LocalDate,
+    today: LocalDate,
+    canGoPrevious: Boolean,
+    canGoNext: Boolean,
+    onPreviousMonth: () -> Unit,
+    onNextMonth: () -> Unit,
+    onSelectDate: (LocalDate) -> Unit,
+    onMarkDateDone: (Long) -> Unit,
+    onSkipDate: (Long) -> Unit,
+    onMarkDateMissed: (Long) -> Unit,
+    onOpenNumericDateDialog: () -> Unit
+) {
+    val monthFormatter = remember { DateTimeFormatter.ofPattern("MMMM yyyy", Locale.getDefault()) }
+    val dayFormatter = remember { DateTimeFormatter.ofPattern("EEE, MMM d", Locale.getDefault()) }
 
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    val summary = remember(displayedMonth, logsByEpochDay) {
+        HabitCalendarHelper.summarizeMonth(displayedMonth, logsByEpochDay)
+    }
+    val weeks = remember(displayedMonth) {
+        HabitCalendarHelper.buildMonthGrid(displayedMonth).chunked(7)
+    }
+
+    OutlinedCard(
+        colors = CardDefaults.outlinedCardColors(),
+        modifier = Modifier.fillMaxWidth()
     ) {
-        columns.forEach { weekCells ->
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                weekCells.forEach { cell ->
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(1f)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(if (cell.completed) completedColor else emptyColor)
+                IconButton(
+                    onClick = onPreviousMonth,
+                    enabled = canGoPrevious
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronLeft,
+                        contentDescription = "Previous month"
                     )
+                }
+
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = displayedMonth.format(monthFormatter),
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    val summaryLabel = buildString {
+                        append("${summary.completedCount} done")
+                        if (summary.skippedCount > 0) {
+                            append(" • ${summary.skippedCount} skipped")
+                        }
+                    }
+                    Text(
+                        text = summaryLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                IconButton(
+                    onClick = onNextMonth,
+                    enabled = canGoNext
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = "Next month"
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                WEEKDAY_LABELS.forEach { label ->
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                weeks.forEach { weekDates ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        weekDates.forEach { date ->
+                            if (date == null) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .aspectRatio(1f)
+                                )
+                            } else {
+                                val log = logsByEpochDay[date.toEpochDay()]
+                                CalendarDayCell(
+                                    date = date,
+                                    log = log,
+                                    isNumeric = habit.type == HabitType.NUMERIC,
+                                    isToday = date == today,
+                                    isSelected = date == selectedDate,
+                                    isFuture = date.isAfter(today),
+                                    onClick = { onSelectDate(date) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                LegendSwatch(
+                    label = "Done",
+                    fillColor = MaterialTheme.colorScheme.primary,
+                    borderColor = null
+                )
+                LegendSwatch(
+                    label = "Skipped",
+                    fillColor = MaterialTheme.colorScheme.tertiaryContainer,
+                    borderColor = null
+                )
+                LegendSwatch(
+                    label = "Missed",
+                    fillColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    borderColor = null
+                )
+                LegendSwatch(
+                    label = "Today",
+                    fillColor = Color.Transparent,
+                    borderColor = MaterialTheme.colorScheme.primary
+                )
+            }
+
+            HorizontalDivider()
+
+            val selectedEpochDay = selectedDate.toEpochDay()
+            val selectedLog = logsByEpochDay[selectedEpochDay]
+            val isSelectedDone = selectedLog?.completed == true
+            val isSelectedSkipped = selectedLog?.skipped == true
+            val isSelectedPartial = !isSelectedDone && !isSelectedSkipped &&
+                habit.type == HabitType.NUMERIC && (selectedLog?.value ?: 0.0) > 0.0
+
+            val dateTitle = if (selectedDate == today) {
+                "${selectedDate.format(dayFormatter)} (Today)"
+            } else {
+                "${selectedDate.format(dayFormatter)}, ${selectedDate.year}"
+            }
+
+            val detailLine = buildString {
+                append(
+                    when {
+                        isSelectedDone -> "Done"
+                        isSelectedSkipped -> "Skipped"
+                        isSelectedPartial -> "In progress"
+                        else -> "Not logged"
+                    }
+                )
+                if (habit.type == HabitType.NUMERIC) {
+                    val target = (habit.targetValue ?: 1.0).coerceAtLeast(0.1)
+                    val unitSuffix = habit.unit?.let { " $it" }.orEmpty()
+                    val currentVal = selectedLog?.value ?: 0.0
+                    append(" • ${MedFormatters.formatQuantity(currentVal)} / ${MedFormatters.formatQuantity(target)}$unitSuffix")
+                }
+                if (selectedLog?.source == HabitLogSource.HEALTH_CONNECT) {
+                    append(" • Health Connect")
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = dateTitle,
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    Text(
+                        text = detailLine,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    FilterChip(
+                        selected = isSelectedDone,
+                        onClick = { onMarkDateDone(selectedEpochDay) },
+                        label = { Text("Done") }
+                    )
+                    FilterChip(
+                        selected = isSelectedSkipped,
+                        onClick = { onSkipDate(selectedEpochDay) },
+                        label = { Text("Skip") }
+                    )
+                    FilterChip(
+                        selected = !isSelectedDone && !isSelectedSkipped,
+                        onClick = { onMarkDateMissed(selectedEpochDay) },
+                        label = { Text("Missed") }
+                    )
+                    if (habit.type == HabitType.NUMERIC) {
+                        AssistChip(
+                            onClick = onOpenNumericDateDialog,
+                            label = { Text("Edit Value") }
+                        )
+                    }
                 }
             }
         }
     }
 }
+
+@Composable
+private fun CalendarDayCell(
+    date: LocalDate,
+    log: HabitLog?,
+    isNumeric: Boolean,
+    isToday: Boolean,
+    isSelected: Boolean,
+    isFuture: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isDone = log?.completed == true
+    val isSkipped = log?.skipped == true
+    val isPartial = !isDone && !isSkipped && isNumeric && (log?.value ?: 0.0) > 0.0
+
+    val containerColor = when {
+        isDone -> MaterialTheme.colorScheme.primary
+        isSkipped -> MaterialTheme.colorScheme.tertiaryContainer
+        isPartial -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+        isFuture -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f)
+        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+    }
+
+    val textColor = when {
+        isDone -> MaterialTheme.colorScheme.onPrimary
+        isSkipped -> MaterialTheme.colorScheme.onTertiaryContainer
+        isPartial -> MaterialTheme.colorScheme.onPrimaryContainer
+        isFuture -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+
+    val shape = RoundedCornerShape(10.dp)
+    val borderedModifier = when {
+        isSelected -> Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, shape)
+        isToday -> Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, shape)
+        else -> Modifier
+    }
+
+    Box(
+        modifier = modifier
+            .aspectRatio(1f)
+            .clip(shape)
+            .background(containerColor)
+            .then(borderedModifier)
+            .then(if (!isFuture) Modifier.clickable(onClick = onClick) else Modifier),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = date.dayOfMonth.toString(),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (isDone || isToday || isSelected) FontWeight.SemiBold else FontWeight.Normal,
+            color = textColor
+        )
+    }
+}
+
+@Composable
+private fun LegendSwatch(
+    label: String,
+    fillColor: Color,
+    borderColor: Color?
+) {
+    val shape = RoundedCornerShape(3.dp)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(10.dp)
+                .clip(shape)
+                .background(fillColor)
+                .then(
+                    if (borderColor != null) {
+                        Modifier.border(1.5.dp, borderColor, shape)
+                    } else {
+                        Modifier
+                    }
+                )
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun NumericDateValueDialog(
+    habit: Habit,
+    date: LocalDate,
+    initialValue: Double,
+    onDismiss: () -> Unit,
+    onConfirm: (Double) -> Unit
+) {
+    var valueText by remember(habit.id, date) {
+        mutableStateOf(
+            if (initialValue > 0.0) MedFormatters.formatQuantity(initialValue) else ""
+        )
+    }
+    val dateLabel = remember(date) {
+        date.format(DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.getDefault()))
+    }
+    val unitLabel = habit.unit?.let { " ($it)" }.orEmpty()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("${habit.name} • $dateLabel") },
+        text = {
+            OutlinedTextField(
+                value = valueText,
+                onValueChange = { valueText = it },
+                label = { Text("Value$unitLabel") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val parsed = valueText.trim().toDoubleOrNull() ?: 0.0
+                    onConfirm(parsed)
+                }
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+private val WEEKDAY_LABELS = listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
