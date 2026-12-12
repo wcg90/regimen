@@ -14,3 +14,10 @@
 -keep class * implements androidx.glance.appwidget.action.ActionCallback {
     public <init>();
 }
+
+# Keep enum constants, values(), and valueOf(String) for Room TypeConverters, BackupPayload, and Glance
+-keep enum com.regimen.app.data.model.** { *; }
+-keepclassmembers enum com.regimen.app.data.model.** {
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+}

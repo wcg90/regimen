@@ -6,6 +6,7 @@ app/build/
 
 # Local environment & IDE files
 local.properties
+keystore.properties
 .idea/
 *.iml
 .DS_Store
