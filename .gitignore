@@ -1,0 +1,21 @@
+# Gradle & build outputs
+.gradle/
+build/
+app/build/
+!gradle/wrapper/gradle-wrapper.jar
+
+# Local environment & IDE files
+local.properties
+.idea/
+*.iml
+.DS_Store
+captures/
+
+# Android binaries & signing keys
+*.apk
+*.ap_
+*.aab
+*.dex
+*.class
+*.jks
+*.keystore

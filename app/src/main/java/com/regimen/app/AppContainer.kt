@@ -1,0 +1,38 @@
+package com.regimen.app
+
+import android.content.Context
+import com.regimen.app.alarms.AlarmScheduler
+import com.regimen.app.backup.BackupManager
+import com.regimen.app.data.RegimenDatabase
+import com.regimen.app.data.RegimenRepository
+import com.regimen.app.ui.theme.ThemePreferences
+
+class AppContainer(context: Context) {
+    private val appContext = context.applicationContext
+
+    val database: RegimenDatabase by lazy {
+        RegimenDatabase.getInstance(appContext)
+    }
+
+    val alarmScheduler: AlarmScheduler by lazy {
+        AlarmScheduler(appContext)
+    }
+
+    val repository: RegimenRepository by lazy {
+        RegimenRepository(
+            database = database,
+            alarmCoordinator = alarmScheduler
+        )
+    }
+
+    val backupManager: BackupManager by lazy {
+        BackupManager(
+            database = database,
+            alarmScheduler = alarmScheduler
+        )
+    }
+
+    val themePreferences: ThemePreferences by lazy {
+        ThemePreferences(appContext)
+    }
+}

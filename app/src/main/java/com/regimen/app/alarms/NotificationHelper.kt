@@ -1,0 +1,132 @@
+package com.regimen.app.alarms
+
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import com.regimen.app.MainActivity
+import com.regimen.app.R
+import com.regimen.app.data.entity.MedSchedule
+import com.regimen.app.data.entity.Medication
+
+object NotificationHelper {
+
+    fun ensureChannel(context: Context) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        val existing = manager.getNotificationChannel(AlarmConstants.CHANNEL_ID_MED_REMINDERS)
+        if (existing != null) return
+
+        val channel = NotificationChannel(
+            AlarmConstants.CHANNEL_ID_MED_REMINDERS,
+            "Medication Reminders",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Exact-time medication dose reminders and follow-up nags"
+            enableVibration(true)
+            setShowBadge(true)
+        }
+        manager.createNotificationChannel(channel)
+    }
+
+    fun hasNotificationPermission(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun showMedicationReminder(
+        context: Context,
+        medication: Medication,
+        schedule: MedSchedule,
+        scheduledFor: Long,
+        nagCount: Int,
+        isSnoozed: Boolean
+    ) {
+        ensureChannel(context)
+        if (!hasNotificationPermission(context)) return
+
+        val contentIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val contentPendingIntent = PendingIntent.getActivity(
+            context,
+            AlarmConstants.notificationId(schedule.id),
+            contentIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val takenIntent = Intent(context, NotificationActionReceiver::class.java).apply {
+            action = AlarmConstants.ACTION_NOTIFICATION_TAKEN
+            putExtra(AlarmConstants.EXTRA_SCHEDULE_ID, schedule.id)
+            putExtra(AlarmConstants.EXTRA_MED_ID, medication.id)
+            putExtra(AlarmConstants.EXTRA_SCHEDULED_FOR, scheduledFor)
+        }
+        val takenPendingIntent = PendingIntent.getBroadcast(
+            context,
+            AlarmConstants.takenActionRequestCode(schedule.id),
+            takenIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val snoozeIntent = Intent(context, NotificationActionReceiver::class.java).apply {
+            action = AlarmConstants.ACTION_NOTIFICATION_SNOOZE
+            putExtra(AlarmConstants.EXTRA_SCHEDULE_ID, schedule.id)
+            putExtra(AlarmConstants.EXTRA_MED_ID, medication.id)
+            putExtra(AlarmConstants.EXTRA_SCHEDULED_FOR, scheduledFor)
+            putExtra(AlarmConstants.EXTRA_NAG_COUNT, nagCount)
+        }
+        val snoozePendingIntent = PendingIntent.getBroadcast(
+            context,
+            AlarmConstants.snoozeActionRequestCode(schedule.id),
+            snoozeIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val dosageText = medication.formattedDosage()
+        val title = if (dosageText.isNotEmpty()) {
+            "${medication.name} • $dosageText"
+        } else {
+            medication.name
+        }
+
+        val subtitle = when {
+            isSnoozed -> "${schedule.timeBlock.displayName} dose • Snoozed reminder"
+            nagCount > 0 -> "${schedule.timeBlock.displayName} dose • Reminder $nagCount/${AlarmConstants.MAX_NAG_COUNT}"
+            else -> "${schedule.timeBlock.displayName} dose due now"
+        }
+
+        val notification = NotificationCompat.Builder(context, AlarmConstants.CHANNEL_ID_MED_REMINDERS)
+            .setSmallIcon(R.drawable.ic_notification_pill)
+            .setContentTitle(title)
+            .setContentText(subtitle)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setAutoCancel(false)
+            .setOnlyAlertOnce(false)
+            .setContentIntent(contentPendingIntent)
+            .addAction(0, "Taken", takenPendingIntent)
+            .addAction(0, "Snooze 15m", snoozePendingIntent)
+            .build()
+
+        try {
+            NotificationManagerCompat.from(context)
+                .notify(AlarmConstants.notificationId(schedule.id), notification)
+        } catch (_: SecurityException) {
+            // Permission revoked concurrently; fail safely.
+        }
+    }
+
+    fun dismissNotification(context: Context, scheduleId: Long) {
+        NotificationManagerCompat.from(context)
+            .cancel(AlarmConstants.notificationId(scheduleId))
+    }
+}
