@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -48,6 +49,7 @@ import androidx.compose.material3.TimePicker
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,6 +58,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.regimen.app.backup.AutoBackupSettings
 import com.regimen.app.backup.BackupManager
@@ -84,6 +89,20 @@ fun SettingsScreen(
     var pendingRestoreUri by remember { mutableStateOf<Uri?>(null) }
     var showAutoBackupTimePicker by remember { mutableStateOf(false) }
     var showBackfillPicker by remember { mutableStateOf(false) }
+    var testNotificationStatus by remember { mutableStateOf<String?>(null) }
+    var isBatteryUnrestricted by remember {
+        mutableStateOf(SettingsDiagnosticsHelper.isIgnoringBatteryOptimizations(context))
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                isBatteryUnrestricted = SettingsDiagnosticsHelper.isIgnoringBatteryOptimizations(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
@@ -254,6 +273,66 @@ fun SettingsScreen(
                             actionLabel = "Configure",
                             onAction = onRequestExactAlarmPermission
                         )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Battery Usage (Unrestricted)",
+                                    style = MaterialTheme.typography.bodyLarge
+                                )
+                                Text(
+                                    text = if (isBatteryUnrestricted) {
+                                        "Unrestricted"
+                                    } else {
+                                        "Optimized (may delay alarms)"
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (isBatteryUnrestricted) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.tertiary
+                                    }
+                                )
+                            }
+                            if (!isBatteryUnrestricted) {
+                                TextButton(
+                                    onClick = {
+                                        SettingsDiagnosticsHelper.openBatteryOptimizationSettings(context)
+                                    }
+                                ) {
+                                    Text("Open Settings")
+                                }
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val sent = SettingsDiagnosticsHelper.sendTestReminderNotification(context)
+                                testNotificationStatus = if (sent) {
+                                    "Test notification sent"
+                                } else {
+                                    "Grant notification permission first"
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.NotificationsActive,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Send Test Notification")
+                        }
+                        testNotificationStatus?.let { status ->
+                            Text(
+                                text = status,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
                         if (state.isHealthConnectSupported) {
                             HorizontalDivider()
                             PermissionRow(

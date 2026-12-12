@@ -32,6 +32,7 @@ class MedsViewModel(
 ) : ViewModel() {
 
     private val exactAlarmPermissionState = MutableStateFlow(alarmScheduler.canScheduleExactAlarms())
+    private val selectedDateState = MutableStateFlow<LocalDate?>(null)
 
     // Re-emits if the local calendar date rolls over while the app stays open.
     private val currentDateFlow = flow {
@@ -48,31 +49,42 @@ class MedsViewModel(
     @OptIn(ExperimentalCoroutinesApi::class)
     val uiState: StateFlow<MedsUiState> = currentDateFlow.flatMapLatest { today ->
         val zone = ZoneId.systemDefault()
-        val startMillis = today.atStartOfDay(zone).toInstant().toEpochMilli()
-        val endMillis = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
-        val dateLabel = today.format(DateTimeFormatter.ofPattern("EEEE, MMM d", Locale.getDefault()))
+        val earliestDate = today.minusMonths(12).withDayOfMonth(1)
+        val lookbackStartMillis = earliestDate.atStartOfDay(zone).toInstant().toEpochMilli()
+        val tomorrowStartMillis = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
 
         combine(
             repository.observeAllMedications(),
             repository.observeAllSchedules(),
-            repository.observeLogsInRange(startMillis, endMillis),
-            exactAlarmPermissionState
-        ) { medications, schedules, logs, canScheduleExact ->
+            repository.observeLogsInRange(lookbackStartMillis, tomorrowStartMillis),
+            exactAlarmPermissionState,
+            selectedDateState
+        ) { medications, schedules, logs, canScheduleExact, selectedOverride ->
+            val activeDate = when {
+                selectedOverride == null -> today
+                selectedOverride.isAfter(today) -> today
+                selectedOverride.isBefore(earliestDate) -> earliestDate
+                else -> selectedOverride
+            }
+            val startMillis = activeDate.atStartOfDay(zone).toInstant().toEpochMilli()
+            val endMillis = activeDate.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+            val dateLabel = activeDate.format(DateTimeFormatter.ofPattern("EEEE, MMM d", Locale.getDefault()))
+
             val medMap = medications.associateBy { it.id }
             val schedulesByMed = schedules.groupBy { it.medId }
             val logsBySchedule = logs
-                .filter { it.scheduleId != null }
+                .filter { it.scheduleId != null && it.scheduledFor >= startMillis && it.scheduledFor < endMillis }
                 .associateBy { it.scheduleId!! }
 
             val todayDoses = schedules
                 .mapNotNull { schedule ->
                     val med = medMap[schedule.medId] ?: return@mapNotNull null
                     if (!med.isActive || med.isPrn) return@mapNotNull null
-                    if (!DaysOfWeekMask.contains(schedule.daysOfWeekMask, today.dayOfWeek)) {
+                    if (!DaysOfWeekMask.contains(schedule.daysOfWeekMask, activeDate.dayOfWeek)) {
                         return@mapNotNull null
                     }
                     val scheduledFor = AlarmTimeCalculator.scheduledForDateMillis(
-                        date = today,
+                        date = activeDate,
                         timeMinutes = schedule.timeMinutes,
                         zoneId = zone
                     )
@@ -104,7 +116,7 @@ class MedsViewModel(
 
             val prnMeds = medications.filter { it.isActive && it.isPrn }
             val todayPrnLogs = logs
-                .filter { it.scheduleId == null }
+                .filter { it.scheduleId == null && it.loggedAt >= startMillis && it.loggedAt < endMillis }
                 .sortedByDescending { it.loggedAt }
                 .mapNotNull { log ->
                     val med = medMap[log.medId] ?: return@mapNotNull null
@@ -125,12 +137,16 @@ class MedsViewModel(
 
             MedsUiState(
                 dateLabel = dateLabel,
+                selectedDate = activeDate,
+                todayDate = today,
                 timeBlockGroups = timeBlockGroups,
                 prnMedications = prnMeds,
                 todayPrnLogs = todayPrnLogs,
                 allMedications = allMedsWithSchedules,
+                recentMedLogs = logs,
                 totalScheduledToday = todayDoses.size,
                 takenScheduledToday = todayDoses.count { it.isTaken },
+                skippedScheduledToday = todayDoses.count { it.isSkipped },
                 canScheduleExactAlarms = canScheduleExact
             )
         }
@@ -146,6 +162,67 @@ class MedsViewModel(
 
     fun refreshPermissionStatus() {
         exactAlarmPermissionState.value = alarmScheduler.canScheduleExactAlarms()
+    }
+
+    fun selectDate(date: LocalDate) {
+        val today = LocalDate.now()
+        val earliest = today.minusMonths(12).withDayOfMonth(1)
+        val clamped = when {
+            date.isAfter(today) -> today
+            date.isBefore(earliest) -> earliest
+            else -> date
+        }
+        selectedDateState.value = if (clamped == today) null else clamped
+    }
+
+    fun stepSelectedDate(deltaDays: Long) {
+        selectDate(uiState.value.selectedDate.plusDays(deltaDays))
+    }
+
+    fun jumpToToday() {
+        selectedDateState.value = null
+    }
+
+    fun markScheduleTakenOnDate(schedule: MedSchedule, date: LocalDate) {
+        viewModelScope.launch {
+            val scheduledFor = AlarmTimeCalculator.scheduledForDateMillis(
+                date = date,
+                timeMinutes = schedule.timeMinutes,
+                zoneId = ZoneId.systemDefault()
+            )
+            repository.markScheduledDoseTaken(
+                scheduleId = schedule.id,
+                scheduledFor = scheduledFor
+            )
+        }
+    }
+
+    fun skipScheduleOnDate(schedule: MedSchedule, date: LocalDate) {
+        viewModelScope.launch {
+            val scheduledFor = AlarmTimeCalculator.scheduledForDateMillis(
+                date = date,
+                timeMinutes = schedule.timeMinutes,
+                zoneId = ZoneId.systemDefault()
+            )
+            repository.markScheduledDoseSkipped(
+                scheduleId = schedule.id,
+                scheduledFor = scheduledFor
+            )
+        }
+    }
+
+    fun clearScheduleLogOnDate(schedule: MedSchedule, date: LocalDate) {
+        viewModelScope.launch {
+            val scheduledFor = AlarmTimeCalculator.scheduledForDateMillis(
+                date = date,
+                timeMinutes = schedule.timeMinutes,
+                zoneId = ZoneId.systemDefault()
+            )
+            repository.clearScheduledDoseLog(
+                scheduleId = schedule.id,
+                scheduledFor = scheduledFor
+            )
+        }
     }
 
     fun toggleDose(dose: ScheduledDoseItem) {

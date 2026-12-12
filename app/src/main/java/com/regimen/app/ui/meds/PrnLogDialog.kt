@@ -36,12 +36,15 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun PrnLogDialog(
     prnMedications: List<Medication>,
     preselectedMedId: Long?,
+    defaultDate: LocalDate = LocalDate.now(),
     onDismiss: () -> Unit,
     onConfirm: (medId: Long, quantity: Double, timestampMillis: Long) -> Unit
 ) {
@@ -54,7 +57,13 @@ fun PrnLogDialog(
         )
     }
     var quantityText by remember { mutableStateOf("1") }
-    var timestampMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var timestampMillis by remember(defaultDate) {
+        val zone = ZoneId.systemDefault()
+        val nowTime = LocalTime.now(zone)
+        mutableLongStateOf(
+            defaultDate.atTime(nowTime).atZone(zone).toInstant().toEpochMilli()
+        )
+    }
     var showTimePicker by remember { mutableStateOf(false) }
 
     val selectedMed = prnMedications.firstOrNull { it.id == selectedMedId } ?: prnMedications.first()
@@ -115,7 +124,12 @@ fun PrnLogDialog(
                 ) {
                     Icon(Icons.Rounded.Schedule, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
-                    Text("Time: ${MedFormatters.formatEpochTime(timestampMillis)}")
+                    val datePrefix = if (defaultDate != LocalDate.now()) {
+                        "${defaultDate.format(DateTimeFormatter.ofPattern("MMM d", Locale.getDefault()))} • "
+                    } else {
+                        ""
+                    }
+                    Text("Time: $datePrefix${MedFormatters.formatEpochTime(timestampMillis)}")
                 }
 
                 Text(
@@ -164,7 +178,7 @@ fun PrnLogDialog(
                 TextButton(
                     onClick = {
                         val zone = ZoneId.systemDefault()
-                        timestampMillis = LocalDate.now(zone)
+                        timestampMillis = defaultDate
                             .atTime(LocalTime.of(pickerState.hour, pickerState.minute))
                             .atZone(zone)
                             .toInstant()

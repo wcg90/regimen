@@ -17,7 +17,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Edit
@@ -85,8 +88,15 @@ fun MedsScreen(
     var editingTarget by remember { mutableStateOf<MedicationWithSchedules?>(null) }
     var showManageDialog by remember { mutableStateOf(false) }
     var showPrnDialog by remember { mutableStateOf(false) }
+    var prnDialogDate by remember { mutableStateOf<java.time.LocalDate?>(null) }
     var preselectedPrnId by remember { mutableStateOf<Long?>(null) }
     var refillTarget by remember { mutableStateOf<Medication?>(null) }
+    var showDateCalendarSheet by remember { mutableStateOf(false) }
+    var detailMedId by remember { mutableStateOf<Long?>(null) }
+
+    val detailMed = detailMedId?.let { id ->
+        state.allMedications.firstOrNull { it.medication.id == id }
+    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -134,6 +144,7 @@ fun MedsScreen(
                 ExtendedFloatingActionButton(
                     onClick = {
                         preselectedPrnId = null
+                        prnDialogDate = state.selectedDate
                         showPrnDialog = true
                     },
                     icon = { Icon(Icons.Rounded.Medication, contentDescription = null) },
@@ -158,6 +169,23 @@ fun MedsScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            item(key = "date_switcher") {
+                val earliestDate = remember(state.todayDate) {
+                    state.todayDate.minusMonths(12).withDayOfMonth(1)
+                }
+                MedsDateSwitcherRow(
+                    selectedDate = state.selectedDate,
+                    today = state.todayDate,
+                    dateLabel = state.dateLabel,
+                    canGoBack = state.selectedDate > earliestDate,
+                    canGoForward = !state.isViewingToday,
+                    onPreviousDay = { viewModel.stepSelectedDate(-1) },
+                    onNextDay = { viewModel.stepSelectedDate(1) },
+                    onOpenCalendar = { showDateCalendarSheet = true },
+                    onJumpToToday = { viewModel.jumpToToday() }
+                )
+            }
+
             if (!state.canScheduleExactAlarms || !hasNotificationPermission) {
                 item(key = "permission_banner") {
                     PermissionWarningCard(
@@ -173,7 +201,9 @@ fun MedsScreen(
                 item(key = "adherence_summary") {
                     DailyProgressCard(
                         taken = state.takenScheduledToday,
-                        total = state.totalScheduledToday
+                        skipped = state.skippedScheduledToday,
+                        total = state.totalScheduledToday,
+                        isViewingToday = state.isViewingToday
                     )
                 }
             }
@@ -206,6 +236,7 @@ fun MedsScreen(
                         onSkip = { viewModel.skipDose(dose) },
                         onUndo = { viewModel.clearDoseLog(dose) },
                         onRefill = { refillTarget = dose.medication },
+                        onOpenCalendar = { detailMedId = dose.medication.id },
                         onEdit = {
                             val match = state.allMedications.firstOrNull {
                                 it.medication.id == dose.medication.id
@@ -243,6 +274,7 @@ fun MedsScreen(
                             FilledTonalButton(
                                 onClick = {
                                     preselectedPrnId = null
+                                    prnDialogDate = state.selectedDate
                                     showPrnDialog = true
                                 }
                             ) {
@@ -262,9 +294,11 @@ fun MedsScreen(
                         medication = med,
                         onLog = {
                             preselectedPrnId = med.id
+                            prnDialogDate = state.selectedDate
                             showPrnDialog = true
                         },
                         onRefill = { refillTarget = med },
+                        onOpenCalendar = { detailMedId = med.id },
                         onEdit = {
                             val match = state.allMedications.firstOrNull {
                                 it.medication.id == med.id
@@ -280,7 +314,11 @@ fun MedsScreen(
                 if (state.todayPrnLogs.isNotEmpty()) {
                     item(key = "prn_logs_label") {
                         Text(
-                            text = "Logged Today (PRN)",
+                            text = if (state.isViewingToday) {
+                                "Logged Today (PRN)"
+                            } else {
+                                "Logged on ${state.dateLabel} (PRN)"
+                            },
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -315,11 +353,59 @@ fun MedsScreen(
         PrnLogDialog(
             prnMedications = state.prnMedications,
             preselectedMedId = preselectedPrnId,
+            defaultDate = prnDialogDate ?: state.selectedDate,
             onDismiss = { showPrnDialog = false },
             onConfirm = { medId, qty, ts ->
                 viewModel.logPrnDose(medId, qty, ts)
                 showPrnDialog = false
             }
+        )
+    }
+
+    if (showDateCalendarSheet) {
+        MedsCalendarPickerSheet(
+            selectedDate = state.selectedDate,
+            today = state.todayDate,
+            medications = state.allMedications.map { it.medication },
+            schedules = state.allMedications.flatMap { it.schedules },
+            logs = state.recentMedLogs,
+            onSelectDate = { date -> viewModel.selectDate(date) },
+            onJumpToToday = { viewModel.jumpToToday() },
+            onDismiss = { showDateCalendarSheet = false }
+        )
+    }
+
+    detailMed?.let { medWithSchedules ->
+        MedicationDetailSheet(
+            medicationWithSchedules = medWithSchedules,
+            allMedications = state.allMedications.map { it.medication },
+            allSchedules = state.allMedications.flatMap { it.schedules },
+            allLogs = state.recentMedLogs,
+            initialDate = state.selectedDate,
+            today = state.todayDate,
+            onDismiss = { detailMedId = null },
+            onEdit = {
+                detailMedId = null
+                editingTarget = medWithSchedules
+                showEditor = true
+            },
+            onRefill = { refillTarget = medWithSchedules.medication },
+            onMarkScheduleTaken = { schedule, date ->
+                viewModel.markScheduleTakenOnDate(schedule, date)
+            },
+            onSkipSchedule = { schedule, date ->
+                viewModel.skipScheduleOnDate(schedule, date)
+            },
+            onClearScheduleLog = { schedule, date ->
+                viewModel.clearScheduleLogOnDate(schedule, date)
+            },
+            onLogPrnOnDate = { date ->
+                detailMedId = null
+                preselectedPrnId = medWithSchedules.medication.id
+                prnDialogDate = date
+                showPrnDialog = true
+            },
+            onDeletePrnLog = { logId -> viewModel.deletePrnLog(logId) }
         )
     }
 
@@ -338,6 +424,10 @@ fun MedsScreen(
         ManageMedicationsDialog(
             items = state.allMedications,
             onDismiss = { showManageDialog = false },
+            onOpenCalendar = { item ->
+                showManageDialog = false
+                detailMedId = item.medication.id
+            },
             onEdit = { item ->
                 showManageDialog = false
                 editingTarget = item
@@ -412,8 +502,81 @@ private fun PermissionWarningCard(
 }
 
 @Composable
-private fun DailyProgressCard(taken: Int, total: Int) {
-    val progress = if (total > 0) taken.toFloat() / total.toFloat() else 0f
+private fun MedsDateSwitcherRow(
+    selectedDate: java.time.LocalDate,
+    today: java.time.LocalDate,
+    dateLabel: String,
+    canGoBack: Boolean,
+    canGoForward: Boolean,
+    onPreviousDay: () -> Unit,
+    onNextDay: () -> Unit,
+    onOpenCalendar: () -> Unit,
+    onJumpToToday: () -> Unit
+) {
+    val label = when (selectedDate) {
+        today -> "Today • $dateLabel"
+        today.minusDays(1) -> "Yesterday • $dateLabel"
+        else -> dateLabel
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        IconButton(onClick = onPreviousDay, enabled = canGoBack) {
+            Icon(Icons.Rounded.ChevronLeft, contentDescription = "Previous day")
+        }
+
+        Surface(
+            onClick = onOpenCalendar,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = MaterialTheme.shapes.large,
+            modifier = Modifier.weight(1f)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.CalendarMonth,
+                    contentDescription = "Open calendar",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.titleSmall
+                )
+            }
+        }
+
+        IconButton(onClick = onNextDay, enabled = canGoForward) {
+            Icon(Icons.Rounded.ChevronRight, contentDescription = "Next day")
+        }
+
+        if (selectedDate != today) {
+            TextButton(onClick = onJumpToToday) {
+                Text("Today")
+            }
+        }
+    }
+}
+
+@Composable
+private fun DailyProgressCard(
+    taken: Int,
+    skipped: Int,
+    total: Int,
+    isViewingToday: Boolean
+) {
+    val progress = if (total > 0) {
+        ((taken + skipped).toFloat() / total.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
     Card(
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceVariant
@@ -431,11 +594,16 @@ private fun DailyProgressCard(taken: Int, total: Int) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Today's Schedule",
+                    text = if (isViewingToday) "Today's Schedule" else "Day's Schedule",
                     style = MaterialTheme.typography.titleMedium
                 )
+                val readout = if (skipped > 0) {
+                    "$taken of $total taken • $skipped skipped"
+                } else {
+                    "$taken of $total taken"
+                }
                 Text(
-                    text = "$taken of $total taken",
+                    text = readout,
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -536,6 +704,7 @@ private fun ScheduledDoseCard(
     onSkip: () -> Unit,
     onUndo: () -> Unit,
     onRefill: () -> Unit,
+    onOpenCalendar: () -> Unit,
     onEdit: () -> Unit
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
@@ -637,6 +806,14 @@ private fun ScheduledDoseCard(
                         onDismissRequest = { menuExpanded = false }
                     ) {
                         DropdownMenuItem(
+                            text = { Text("History / Calendar") },
+                            leadingIcon = { Icon(Icons.Rounded.CalendarMonth, contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                onOpenCalendar()
+                            }
+                        )
+                        DropdownMenuItem(
                             text = { Text("Edit med / dosage") },
                             leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
                             onClick = {
@@ -679,6 +856,7 @@ private fun PrnMedicationCard(
     medication: Medication,
     onLog: () -> Unit,
     onRefill: () -> Unit,
+    onOpenCalendar: () -> Unit,
     onEdit: () -> Unit
 ) {
     Card(
@@ -710,6 +888,9 @@ private fun PrnMedicationCard(
                     )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onOpenCalendar) {
+                        Icon(Icons.Rounded.CalendarMonth, contentDescription = "History for ${medication.name}")
+                    }
                     IconButton(onClick = onEdit) {
                         Icon(Icons.Rounded.Edit, contentDescription = "Edit ${medication.name}")
                     }
@@ -827,6 +1008,7 @@ private fun PrnLogRow(
 private fun ManageMedicationsDialog(
     items: List<MedicationWithSchedules>,
     onDismiss: () -> Unit,
+    onOpenCalendar: (MedicationWithSchedules) -> Unit,
     onEdit: (MedicationWithSchedules) -> Unit,
     onRefill: (Medication) -> Unit,
     onToggleActive: (Medication) -> Unit,
@@ -867,6 +1049,9 @@ private fun ManageMedicationsDialog(
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                }
+                                IconButton(onClick = { onOpenCalendar(item) }) {
+                                    Icon(Icons.Rounded.CalendarMonth, contentDescription = "History for ${med.name}")
                                 }
                                 IconButton(onClick = { onEdit(item) }) {
                                     Icon(Icons.Rounded.Edit, contentDescription = "Edit ${med.name}")

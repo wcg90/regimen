@@ -103,6 +103,7 @@ class HabitsViewModel(
                 activeHabits = activeItems,
                 archivedHabits = archived,
                 completedTodayCount = activeItems.count { it.isCompletedToday },
+                skippedTodayCount = activeItems.count { it.isSkippedToday },
                 totalActiveCount = activeItems.size,
                 isHealthConnectSupported = hcFlags.supported,
                 hasHealthConnectPermissions = hcFlags.hasPermissions,

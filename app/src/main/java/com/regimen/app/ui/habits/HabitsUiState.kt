@@ -23,6 +23,7 @@ data class HabitsUiState(
     val activeHabits: List<HabitItemUi> = emptyList(),
     val archivedHabits: List<Habit> = emptyList(),
     val completedTodayCount: Int = 0,
+    val skippedTodayCount: Int = 0,
     val totalActiveCount: Int = 0,
     val isHealthConnectSupported: Boolean = false,
     val hasHealthConnectPermissions: Boolean = false,

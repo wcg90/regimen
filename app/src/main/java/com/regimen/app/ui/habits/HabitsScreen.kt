@@ -151,6 +151,7 @@ fun HabitsScreen(
             item(key = "habits_summary_header") {
                 HabitsSummaryCard(
                     completedToday = state.completedTodayCount,
+                    skippedToday = state.skippedTodayCount,
                     totalActive = state.totalActiveCount,
                     isHealthConnectSupported = state.isHealthConnectSupported,
                     hasPermissions = state.hasHealthConnectPermissions,
@@ -257,6 +258,7 @@ fun HabitsScreen(
 @Composable
 private fun HabitsSummaryCard(
     completedToday: Int,
+    skippedToday: Int,
     totalActive: Int,
     isHealthConnectSupported: Boolean,
     hasPermissions: Boolean,
@@ -265,7 +267,11 @@ private fun HabitsSummaryCard(
     onConnectPermissions: () -> Unit,
     onSyncNow: () -> Unit
 ) {
-    val progress = if (totalActive > 0) completedToday.toFloat() / totalActive.toFloat() else 0f
+    val progress = if (totalActive > 0) {
+        ((completedToday + skippedToday).toFloat() / totalActive.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
 
     Card(
         colors = CardDefaults.cardColors(
@@ -287,8 +293,13 @@ private fun HabitsSummaryCard(
                     text = "Today's Habits",
                     style = MaterialTheme.typography.titleMedium
                 )
+                val summaryText = when {
+                    totalActive <= 0 -> "No habits yet"
+                    skippedToday > 0 -> "$completedToday of $totalActive done • $skippedToday skipped"
+                    else -> "$completedToday of $totalActive done"
+                }
                 Text(
-                    text = if (totalActive > 0) "$completedToday of $totalActive done" else "No habits yet",
+                    text = summaryText,
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary
                 )

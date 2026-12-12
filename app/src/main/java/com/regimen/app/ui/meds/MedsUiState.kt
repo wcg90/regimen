@@ -5,6 +5,7 @@ import com.regimen.app.data.entity.MedSchedule
 import com.regimen.app.data.entity.Medication
 import com.regimen.app.data.model.MedLogStatus
 import com.regimen.app.data.model.TimeBlock
+import java.time.LocalDate
 
 data class ScheduledDoseItem(
     val schedule: MedSchedule,
@@ -38,11 +39,17 @@ data class MedicationWithSchedules(
 
 data class MedsUiState(
     val dateLabel: String = "",
+    val selectedDate: LocalDate = LocalDate.now(),
+    val todayDate: LocalDate = LocalDate.now(),
     val timeBlockGroups: List<TimeBlockGroup> = emptyList(),
     val prnMedications: List<Medication> = emptyList(),
     val todayPrnLogs: List<PrnLogItem> = emptyList(),
     val allMedications: List<MedicationWithSchedules> = emptyList(),
+    val recentMedLogs: List<MedLog> = emptyList(),
     val totalScheduledToday: Int = 0,
     val takenScheduledToday: Int = 0,
+    val skippedScheduledToday: Int = 0,
     val canScheduleExactAlarms: Boolean = true
-)
+) {
+    val isViewingToday: Boolean get() = selectedDate == todayDate
+}
