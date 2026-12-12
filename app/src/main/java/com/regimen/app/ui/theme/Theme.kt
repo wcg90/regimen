@@ -10,7 +10,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
 
-private val RegimenDarkColorScheme = darkColorScheme(
+internal val RegimenDarkColorScheme = darkColorScheme(
     primary = TealPrimaryDark,
     onPrimary = TealOnPrimaryDark,
     primaryContainer = TealPrimaryContainerDark,
@@ -37,7 +37,7 @@ private val RegimenDarkColorScheme = darkColorScheme(
     onErrorContainer = OnErrorContainerDark
 )
 
-private val RegimenLightColorScheme = lightColorScheme(
+internal val RegimenLightColorScheme = lightColorScheme(
     primary = TealPrimaryLight,
     onPrimary = TealOnPrimaryLight,
     primaryContainer = TealPrimaryContainerLight,

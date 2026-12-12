@@ -9,6 +9,7 @@ import com.regimen.app.data.RegimenDatabase
 import com.regimen.app.data.RegimenRepository
 import com.regimen.app.healthconnect.HealthConnectHabitSyncManager
 import com.regimen.app.ui.theme.ThemePreferences
+import com.regimen.app.widget.RegimenWidgetUpdater
 
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
@@ -24,7 +25,8 @@ class AppContainer(context: Context) {
     val repository: RegimenRepository by lazy {
         RegimenRepository(
             database = database,
-            alarmCoordinator = alarmScheduler
+            alarmCoordinator = alarmScheduler,
+            onDataChanged = { RegimenWidgetUpdater.refreshAll(appContext) }
         )
     }
 

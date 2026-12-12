@@ -7,6 +7,7 @@ import android.provider.OpenableColumns
 import androidx.room.withTransaction
 import com.regimen.app.alarms.AlarmScheduler
 import com.regimen.app.data.RegimenDatabase
+import com.regimen.app.widget.RegimenWidgetUpdater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.OutputStream
@@ -90,6 +91,7 @@ class BackupManager(
                 }
 
                 alarmScheduler.rescheduleAllActiveAlarms(database)
+                RegimenWidgetUpdater.refreshAll(context)
 
                 BackupSummary(
                     medicationCount = data.medications.size,

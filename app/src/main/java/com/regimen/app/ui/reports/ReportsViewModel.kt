@@ -12,18 +12,33 @@ import com.regimen.app.backup.AutoBackupSettings
 import com.regimen.app.backup.BackupManager
 import com.regimen.app.backup.DailyAutoBackupPolicy
 import com.regimen.app.backup.DailyAutoBackupScheduler
+import com.regimen.app.data.RegimenDatabase
 import com.regimen.app.data.RegimenRepository
+import com.regimen.app.domain.ComplianceReport
+import com.regimen.app.domain.ComplianceReportCalculator
+import com.regimen.app.domain.ReportWindow
+import com.regimen.app.export.RegimenReportFormatter
 import com.regimen.app.ui.theme.ThemeMode
 import com.regimen.app.ui.theme.ThemePreferences
 import com.regimen.app.ui.theme.ThemeSettings
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.LocalDate
+import java.time.ZoneId
 
 data class ReportsUiState(
+    val selectedWindow: ReportWindow = ReportWindow.DAYS_7,
+    val complianceReport: ComplianceReport? = null,
     val medicationCount: Int = 0,
     val scheduleCount: Int = 0,
     val logCount: Int = 0,
@@ -36,6 +51,7 @@ data class ReportsUiState(
 )
 
 class ReportsViewModel(
+    private val database: RegimenDatabase,
     private val repository: RegimenRepository,
     private val backupManager: BackupManager,
     private val autoBackupPreferences: AutoBackupPreferences,
@@ -44,40 +60,81 @@ class ReportsViewModel(
     private val themePreferences: ThemePreferences
 ) : ViewModel() {
 
+    private val selectedWindowState = MutableStateFlow(ReportWindow.DAYS_7)
     private val exactAlarmState = MutableStateFlow(alarmScheduler.canScheduleExactAlarms())
     private val busyState = MutableStateFlow(false)
     private val autoBackupRunningState = MutableStateFlow(false)
     private val statusState = MutableStateFlow<String?>(null)
 
+    private val currentDateFlow = flow {
+        while (true) {
+            val today = LocalDate.now()
+            emit(today)
+            val zone = ZoneId.systemDefault()
+            val nextMidnight = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+            val waitMillis = (nextMidnight - System.currentTimeMillis() + 500L).coerceAtLeast(1_000L)
+            delay(waitMillis)
+        }
+    }
+
     private val flagsFlow = combine(
+        selectedWindowState,
         exactAlarmState,
         busyState,
         autoBackupRunningState,
         statusState
-    ) { exact, busy, autoRunning, status ->
-        Quad(exact, busy, autoRunning, status)
+    ) { window, exact, busy, autoRunning, status ->
+        ReportFlags(window, exact, busy, autoRunning, status)
     }
 
-    val uiState: StateFlow<ReportsUiState> = combine(
-        repository.observeAllMedications(),
-        repository.observeAllSchedules(),
-        repository.observeTotalLogCount(),
-        combine(themePreferences.settings, autoBackupPreferences.settingsFlow) { theme, autoBackup ->
-            theme to autoBackup
-        },
-        flagsFlow
-    ) { meds, schedules, logCount, settingsPair, flags ->
-        ReportsUiState(
-            medicationCount = meds.size,
-            scheduleCount = schedules.size,
-            logCount = logCount,
-            canScheduleExactAlarms = flags.first,
-            themeSettings = settingsPair.first,
-            autoBackupSettings = settingsPair.second,
-            isBusy = flags.second,
-            isAutoBackupRunning = flags.third,
-            statusMessage = flags.fourth
-        )
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val uiState: StateFlow<ReportsUiState> = currentDateFlow.flatMapLatest { today ->
+        val zone = ZoneId.systemDefault()
+        val medStartMillis = today.minusDays(29).atStartOfDay(zone).toInstant().toEpochMilli()
+        val medEndMillis = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val habitLookbackEpochDay = today.minusDays(365).toEpochDay()
+
+        val dataFlow = combine(
+            repository.observeAllMedications(),
+            repository.observeAllSchedules(),
+            repository.observeLogsInRange(medStartMillis, medEndMillis),
+            repository.observeAllHabits(),
+            repository.observeHabitLogsFrom(habitLookbackEpochDay)
+        ) { meds, schedules, medLogs, habits, habitLogs ->
+            ReportDataSnapshot(meds, schedules, medLogs, habits, habitLogs)
+        }
+
+        combine(
+            dataFlow,
+            repository.observeTotalLogCount(),
+            themePreferences.settings,
+            autoBackupPreferences.settingsFlow,
+            flagsFlow
+        ) { snapshot, totalMedLogs, theme, autoBackup, flags ->
+            val report = ComplianceReportCalculator.calculate(
+                window = flags.window,
+                medications = snapshot.medications,
+                schedules = snapshot.schedules,
+                medLogs = snapshot.medLogs,
+                habits = snapshot.habits,
+                habitLogs = snapshot.habitLogs,
+                today = today,
+                zoneId = zone
+            )
+            ReportsUiState(
+                selectedWindow = flags.window,
+                complianceReport = report,
+                medicationCount = snapshot.medications.size,
+                scheduleCount = snapshot.schedules.size,
+                logCount = totalMedLogs,
+                canScheduleExactAlarms = flags.exactAlarms,
+                themeSettings = theme,
+                autoBackupSettings = autoBackup,
+                isBusy = flags.busy,
+                isAutoBackupRunning = flags.autoRunning,
+                statusMessage = flags.status
+            )
+        }
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
@@ -89,6 +146,95 @@ class ReportsViewModel(
 
     fun refreshPermissions() {
         exactAlarmState.value = alarmScheduler.canScheduleExactAlarms()
+    }
+
+    fun selectWindow(window: ReportWindow) {
+        selectedWindowState.value = window
+    }
+
+    fun showStatusMessage(message: String) {
+        statusState.value = message
+    }
+
+    suspend fun buildGeminiSharePayload(): String = withContext(Dispatchers.IO) {
+        val window = selectedWindowState.value
+        val today = LocalDate.now()
+        val zone = ZoneId.systemDefault()
+        val medications = database.medicationDao().getAll()
+        val schedules = database.medScheduleDao().getAll()
+        val medLogs = database.medLogDao().getAll()
+        val habits = database.habitDao().getAll()
+        val habitLogs = database.habitLogDao().getAll()
+        val report = ComplianceReportCalculator.calculate(
+            window = window,
+            medications = medications,
+            schedules = schedules,
+            medLogs = medLogs,
+            habits = habits,
+            habitLogs = habitLogs,
+            today = today,
+            zoneId = zone
+        )
+        RegimenReportFormatter.formatGeminiPayload(
+            report = report,
+            medications = medications,
+            schedules = schedules,
+            medLogs = medLogs,
+            habits = habits,
+            habitLogs = habitLogs,
+            zoneId = zone
+        )
+    }
+
+    fun exportCsvToUri(context: Context, uri: Uri) {
+        viewModelScope.launch {
+            busyState.value = true
+            statusState.value = null
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val window = selectedWindowState.value
+                    val today = LocalDate.now()
+                    val zone = ZoneId.systemDefault()
+                    val medications = database.medicationDao().getAll()
+                    val schedules = database.medScheduleDao().getAll()
+                    val medLogs = database.medLogDao().getAll()
+                    val habits = database.habitDao().getAll()
+                    val habitLogs = database.habitLogDao().getAll()
+                    val report = ComplianceReportCalculator.calculate(
+                        window = window,
+                        medications = medications,
+                        schedules = schedules,
+                        medLogs = medLogs,
+                        habits = habits,
+                        habitLogs = habitLogs,
+                        today = today,
+                        zoneId = zone
+                    )
+                    val csv = RegimenReportFormatter.formatRawCsv(
+                        report = report,
+                        medications = medications,
+                        schedules = schedules,
+                        medLogs = medLogs,
+                        habits = habits,
+                        habitLogs = habitLogs,
+                        zoneId = zone
+                    )
+                    val stream = context.contentResolver.openOutputStream(uri, "wt")
+                        ?: context.contentResolver.openOutputStream(uri)
+                        ?: error("Unable to open CSV destination")
+                    stream.use { out ->
+                        out.write(csv.toByteArray(Charsets.UTF_8))
+                        out.flush()
+                    }
+                    window.label
+                }
+            }
+            busyState.value = false
+            statusState.value = result.fold(
+                onSuccess = { label -> "Exported $label CSV report." },
+                onFailure = { error -> "CSV export failed: ${error.message ?: "Unknown error"}" }
+            )
+        }
     }
 
     fun exportBackup(context: Context, uri: Uri) {
@@ -202,11 +348,20 @@ class ReportsViewModel(
         themePreferences.setDynamicColor(enabled)
     }
 
-    private data class Quad<A, B, C, D>(
-        val first: A,
-        val second: B,
-        val third: C,
-        val fourth: D
+    private data class ReportDataSnapshot(
+        val medications: List<com.regimen.app.data.entity.Medication>,
+        val schedules: List<com.regimen.app.data.entity.MedSchedule>,
+        val medLogs: List<com.regimen.app.data.entity.MedLog>,
+        val habits: List<com.regimen.app.data.entity.Habit>,
+        val habitLogs: List<com.regimen.app.data.entity.HabitLog>
+    )
+
+    private data class ReportFlags(
+        val window: ReportWindow,
+        val exactAlarms: Boolean,
+        val busy: Boolean,
+        val autoRunning: Boolean,
+        val status: String?
     )
 
     companion object {
@@ -215,6 +370,7 @@ class ReportsViewModel(
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T {
                     return ReportsViewModel(
+                        database = container.database,
                         repository = container.repository,
                         backupManager = container.backupManager,
                         autoBackupPreferences = container.autoBackupPreferences,

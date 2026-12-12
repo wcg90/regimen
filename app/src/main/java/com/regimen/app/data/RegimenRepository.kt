@@ -14,7 +14,8 @@ import kotlinx.coroutines.flow.Flow
 
 class RegimenRepository(
     private val database: RegimenDatabase,
-    private val alarmCoordinator: ScheduleAlarmCoordinator
+    private val alarmCoordinator: ScheduleAlarmCoordinator,
+    private val onDataChanged: suspend () -> Unit = {}
 ) {
     private val medicationDao = database.medicationDao()
     private val scheduleDao = database.medScheduleDao()
@@ -112,6 +113,7 @@ class RegimenRepository(
         for (schedule in activeSchedulesToArm) {
             alarmCoordinator.scheduleNextPrimaryAlarm(schedule)
         }
+        onDataChanged()
 
         return savedMedId
     }
@@ -170,6 +172,7 @@ class RegimenRepository(
         if (shouldCancelNags) {
             alarmCoordinator.cancelPendingNagsAndSnooze(scheduleId)
         }
+        onDataChanged()
     }
 
     suspend fun markScheduledDoseTaken(
@@ -218,6 +221,9 @@ class RegimenRepository(
         }
 
         alarmCoordinator.cancelPendingNagsAndSnooze(scheduleId)
+        if (changed) {
+            onDataChanged()
+        }
         return changed
     }
 
@@ -264,6 +270,7 @@ class RegimenRepository(
         }
 
         alarmCoordinator.cancelPendingNagsAndSnooze(scheduleId)
+        onDataChanged()
     }
 
     suspend fun clearScheduledDoseLog(
@@ -282,6 +289,7 @@ class RegimenRepository(
                 medicationDao.updatePillCount(med.id, restored)
             }
         }
+        onDataChanged()
     }
 
     suspend fun takeAllForTimeBlock(
@@ -335,6 +343,7 @@ class RegimenRepository(
         for (scheduleId in resolvedScheduleIds) {
             alarmCoordinator.cancelPendingNagsAndSnooze(scheduleId)
         }
+        onDataChanged()
     }
 
     suspend fun logPrnDose(
@@ -359,6 +368,7 @@ class RegimenRepository(
             val updatedCount = (med.pillCount - qty).coerceAtLeast(0.0)
             medicationDao.updatePillCount(med.id, updatedCount)
         }
+        onDataChanged()
     }
 
     suspend fun deletePrnLog(logId: Long) {
@@ -371,6 +381,7 @@ class RegimenRepository(
                 medicationDao.updatePillCount(med.id, restored)
             }
         }
+        onDataChanged()
     }
 
     suspend fun refillMedication(medId: Long, addedQuantity: Double) {
@@ -379,6 +390,7 @@ class RegimenRepository(
             val med = medicationDao.getById(medId) ?: return@withTransaction
             medicationDao.updatePillCount(medId, (med.pillCount + addedQuantity).coerceAtLeast(0.0))
         }
+        onDataChanged()
     }
 
     suspend fun setMedicationActive(medId: Long, isActive: Boolean) {
@@ -396,12 +408,14 @@ class RegimenRepository(
         } else {
             schedules.forEach { alarmCoordinator.scheduleNextPrimaryAlarm(it) }
         }
+        onDataChanged()
     }
 
     suspend fun deleteMedication(medId: Long) {
         val schedules = scheduleDao.getByMedId(medId)
         schedules.forEach { alarmCoordinator.cancelAllForSchedule(it.id) }
         medicationDao.deleteById(medId)
+        onDataChanged()
     }
 
     suspend fun saveHabit(habit: Habit): Long {
@@ -414,7 +428,7 @@ class RegimenRepository(
         }
         val cleanFrequencyTarget = habit.frequencyTarget.coerceIn(1, 7)
 
-        return database.withTransaction {
+        val savedId = database.withTransaction {
             if (habit.id == 0L) {
                 val sortOrder = if (habit.sortOrder > 0) habit.sortOrder else habitDao.getNextSortOrder()
                 habitDao.insert(
@@ -437,18 +451,22 @@ class RegimenRepository(
                 updated.id
             }
         }
+        onDataChanged()
+        return savedId
     }
 
     suspend fun setHabitArchived(habitId: Long, isArchived: Boolean) {
         database.withTransaction {
             habitDao.setArchived(habitId, isArchived)
         }
+        onDataChanged()
     }
 
     suspend fun deleteHabit(habitId: Long) {
         database.withTransaction {
             habitDao.deleteById(habitId)
         }
+        onDataChanged()
     }
 
     suspend fun toggleYesNoHabit(
@@ -484,6 +502,7 @@ class RegimenRepository(
                 )
             }
         }
+        onDataChanged()
     }
 
     suspend fun updateNumericHabitValue(
@@ -521,6 +540,7 @@ class RegimenRepository(
                 )
             }
         }
+        onDataChanged()
     }
 
     suspend fun upsertHealthConnectHabitLog(

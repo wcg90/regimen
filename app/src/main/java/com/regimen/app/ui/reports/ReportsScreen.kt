@@ -1,5 +1,8 @@
 package com.regimen.app.ui.reports
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -18,11 +21,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Assessment
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -40,6 +46,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -51,16 +60,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.regimen.app.backup.AutoBackupSettings
 import com.regimen.app.backup.BackupManager
+import com.regimen.app.domain.ComplianceReport
+import com.regimen.app.domain.ReportWindow
 import com.regimen.app.ui.meds.MedFormatters
 import com.regimen.app.ui.theme.ThemeMode
+import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -77,9 +91,18 @@ fun ReportsScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var pendingRestoreUri by remember { mutableStateOf<Uri?>(null) }
     var showAutoBackupTimePicker by remember { mutableStateOf(false) }
+
+    val exportCsvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportCsvToUri(context, uri)
+        }
+    }
 
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
@@ -128,44 +151,51 @@ fun ReportsScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            item(key = "phase_placeholder") {
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Assessment,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                            Text(
-                                text = "Analytics & Integrations",
-                                style = MaterialTheme.typography.titleMedium
+            item(key = "compliance_dashboard") {
+                ComplianceDashboardCard(
+                    selectedWindow = state.selectedWindow,
+                    report = state.complianceReport,
+                    isBusy = state.isBusy,
+                    statusMessage = state.statusMessage,
+                    onSelectWindow = { viewModel.selectWindow(it) },
+                    onShareToGemini = {
+                        scope.launch {
+                            val payload = viewModel.buildGeminiSharePayload()
+                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, "Regimen ${state.selectedWindow.label} Compliance Report")
+                                putExtra(Intent.EXTRA_TEXT, payload)
+                            }
+                            context.startActivity(
+                                Intent.createChooser(sendIntent, "Share Report to Gemini")
                             )
                         }
-                        Text(
-                            text = "Adherence trends, Health Connect sync, Glance widgets, and Gemini CSV export are planned for Phases 2 & 3.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            StatPill("Medications", state.medicationCount.toString())
-                            StatPill("Schedules", state.scheduleCount.toString())
-                            StatPill("Logged Doses", state.logCount.toString())
+                    },
+                    onCopyForGemini = {
+                        scope.launch {
+                            val payload = viewModel.buildGeminiSharePayload()
+                            val clipboard = context.getSystemService(ClipboardManager::class.java)
+                            clipboard?.setPrimaryClip(
+                                ClipData.newPlainText("Regimen Gemini Report", payload)
+                            )
+                            viewModel.showStatusMessage("Copied ${state.selectedWindow.label} Gemini report to clipboard.")
                         }
+                    },
+                    onExportCsv = {
+                        exportCsvLauncher.launch("regimen-report-${LocalDate.now()}.csv")
+                    }
+                )
+            }
+
+            state.complianceReport?.let { report ->
+                if (report.medSummaries.isNotEmpty() || report.totalPrnDoses > 0) {
+                    item(key = "med_breakdown") {
+                        MedBreakdownCard(report = report)
+                    }
+                }
+                if (report.habitSummaries.isNotEmpty()) {
+                    item(key = "habit_breakdown") {
+                        HabitBreakdownCard(report = report)
                     }
                 }
             }
@@ -206,7 +236,7 @@ fun ReportsScreen(
                             style = MaterialTheme.typography.titleMedium
                         )
                         Text(
-                            text = "Export a one-time snapshot or restore all medications, schedules, and dose logs via Android Storage Access Framework.",
+                            text = "Export a one-time snapshot or restore all medications, schedules, habits, and logs via Android Storage Access Framework.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -367,7 +397,7 @@ fun ReportsScreen(
             title = { Text("Restore Backup?") },
             text = {
                 Text(
-                    "Restoring will replace all current medications, schedules, and dose logs in Regimen with the data in this backup file."
+                    "Restoring will replace all current medications, schedules, habits, and logs in Regimen with the data in this backup file."
                 )
             },
             confirmButton = {
@@ -386,6 +416,277 @@ fun ReportsScreen(
                 }
             }
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun ComplianceDashboardCard(
+    selectedWindow: ReportWindow,
+    report: ComplianceReport?,
+    isBusy: Boolean,
+    statusMessage: String?,
+    onSelectWindow: (ReportWindow) -> Unit,
+    onShareToGemini: () -> Unit,
+    onCopyForGemini: () -> Unit,
+    onExportCsv: () -> Unit
+) {
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Compliance Reports",
+                    style = MaterialTheme.typography.titleMedium
+                )
+                if (report != null) {
+                    Text(
+                        text = "${report.startDate} – ${report.endDate}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                ReportWindow.entries.forEachIndexed { index, window ->
+                    SegmentedButton(
+                        selected = selectedWindow == window,
+                        onClick = { onSelectWindow(window) },
+                        shape = SegmentedButtonDefaults.itemShape(
+                            index = index,
+                            count = ReportWindow.entries.size
+                        )
+                    ) {
+                        Text(window.label)
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                StatPill(
+                    label = "Med Adherence",
+                    value = report?.let { "${it.overallMedAdherencePercent}%" } ?: "—"
+                )
+                StatPill(
+                    label = "Habit Completion",
+                    value = report?.let { "${it.overallHabitCompletionPercent}%" } ?: "—"
+                )
+                StatPill(
+                    label = "Streaks / Alerts",
+                    value = report?.let { "${it.activeStreakCount} / ${it.lowSupplyMedCount}" } ?: "—"
+                )
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = onShareToGemini,
+                    enabled = !isBusy
+                ) {
+                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Share to Gemini")
+                }
+                FilledTonalButton(
+                    onClick = onCopyForGemini,
+                    enabled = !isBusy
+                ) {
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Copy")
+                }
+                OutlinedButton(
+                    onClick = onExportCsv,
+                    enabled = !isBusy
+                ) {
+                    Icon(Icons.Rounded.FileDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Export CSV")
+                }
+            }
+
+            statusMessage?.let { msg ->
+                Text(
+                    text = msg,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MedBreakdownCard(report: ComplianceReport) {
+    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Medications (${report.window.label})",
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Text(
+                    text = "PRN doses: ${report.totalPrnDoses}",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            report.medSummaries.forEachIndexed { index, med ->
+                if (index > 0) HorizontalDivider()
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (med.currentDosage.isNotEmpty()) {
+                                "${med.name} • ${med.currentDosage}"
+                            } else {
+                                med.name
+                            },
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "${med.adherencePercent}%",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "${med.takenCount}/${med.expectedCount} taken • ${med.skippedCount} skipped • ${med.missedCount} missed",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (med.isLowSupply) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.tertiaryContainer,
+                                shape = MaterialTheme.shapes.small
+                            ) {
+                                Text(
+                                    text = "Low: ${MedFormatters.formatQuantity(med.pillCount)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HabitBreakdownCard(report: ComplianceReport) {
+    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "Habits (${report.window.label})",
+                style = MaterialTheme.typography.titleMedium
+            )
+
+            report.habitSummaries.forEachIndexed { index, habit ->
+                if (index > 0) HorizontalDivider()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = habit.name,
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium
+                            )
+                            if (habit.isHealthConnectLinked) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    shape = MaterialTheme.shapes.small
+                                ) {
+                                    Text(
+                                        text = "HC",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            text = "${habit.completedCount}/${habit.targetCount} completed (${habit.completionPercent}%)",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (habit.currentStreak > 0) {
+                        val suffix = if (habit.isWeeklyTarget) "w" else "d"
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = MaterialTheme.shapes.small
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.LocalFireDepartment,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(12.dp),
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                Text(
+                                    text = "${habit.currentStreak}$suffix",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

@@ -1,3 +1,7 @@
 <resources>
     <string name="app_name">Regimen</string>
+    <string name="meds_widget_label">Regimen — Today\'s Meds</string>
+    <string name="meds_widget_description">View upcoming scheduled doses and check off medications from your home screen.</string>
+    <string name="habits_widget_label">Regimen — Today\'s Habits</string>
+    <string name="habits_widget_description">Track and toggle your daily habits directly from your home screen.</string>
 </resources>

@@ -17,6 +17,7 @@ import androidx.annotation.RequiresApi
 import com.regimen.app.data.RegimenDatabase
 import com.regimen.app.data.RegimenRepository
 import com.regimen.app.data.model.HealthConnectMetric
+import com.regimen.app.widget.RegimenWidgetUpdater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -146,6 +147,9 @@ class HealthConnectHabitSyncManager(
         }
 
         lastAutoSyncAtMillis = now
+        if (updatedCount > 0) {
+            RegimenWidgetUpdater.refreshAll(appContext)
+        }
         HealthConnectSyncResult(
             supported = true,
             updatedCount = updatedCount,

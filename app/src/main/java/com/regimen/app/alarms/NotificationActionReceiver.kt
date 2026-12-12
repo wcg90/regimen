@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.regimen.app.RegimenApplication
+import com.regimen.app.widget.RegimenWidgetUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -29,11 +30,14 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 val container = app.container
                 when (action) {
                     AlarmConstants.ACTION_NOTIFICATION_TAKEN -> {
-                        container.repository.markScheduledDoseTaken(
+                        val changed = container.repository.markScheduledDoseTaken(
                             scheduleId = scheduleId,
                             scheduledFor = scheduledFor,
                             nowMillis = nowMillis
                         )
+                        if (changed) {
+                            RegimenWidgetUpdater.refreshAll(context)
+                        }
                     }
                     AlarmConstants.ACTION_NOTIFICATION_SNOOZE -> {
                         container.alarmScheduler.cancelPendingNagsAndSnooze(scheduleId)

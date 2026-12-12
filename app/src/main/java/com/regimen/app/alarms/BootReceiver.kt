@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.regimen.app.RegimenApplication
+import com.regimen.app.widget.RegimenWidgetUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -35,6 +36,7 @@ class BootReceiver : BroadcastReceiver() {
                 app.container.alarmScheduler.rescheduleAllActiveAlarms(app.container.database)
                 if (action != AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED) {
                     app.container.dailyAutoBackupScheduler.syncSchedule()
+                    RegimenWidgetUpdater.refreshAll(context)
                 }
             } finally {
                 pendingResult.finish()
