@@ -100,8 +100,19 @@ class BackupPayloadTest {
                     dateEpochDay = 20_800L,
                     value = 35.0,
                     completed = true,
+                    skipped = false,
                     source = HabitLogSource.HEALTH_CONNECT,
                     updatedAt = 1_797_080_000_000L
+                ),
+                HabitLog(
+                    id = 51L,
+                    habitId = 5L,
+                    dateEpochDay = 20_801L,
+                    value = 0.0,
+                    completed = false,
+                    skipped = true,
+                    source = HabitLogSource.MANUAL,
+                    updatedAt = 1_797_090_000_000L
                 )
             )
         )
@@ -173,6 +184,51 @@ class BackupPayloadTest {
         assertEquals(2, parsed.schemaVersion)
         assertEquals(1, parsed.habits.size)
         assertEquals(null, parsed.habits.single().reminderTimeMinutes)
+    }
+
+    @Test
+    fun fromJsonSupportsSchemaVersion3BackupsWithoutHabitLogSkippedFlag() {
+        val v3Json = """
+            {
+              "schemaVersion": 3,
+              "exportedAt": 1797000000000,
+              "medications": [],
+              "schedules": [],
+              "logs": [],
+              "habits": [
+                {
+                  "id": 1,
+                  "name": "Stretch",
+                  "type": "YES_NO",
+                  "targetValue": null,
+                  "unit": null,
+                  "frequencyType": "DAILY",
+                  "frequencyTarget": 1,
+                  "healthConnectMetric": "NONE",
+                  "sortOrder": 0,
+                  "isArchived": false,
+                  "createdAt": 1796000000000,
+                  "reminderTimeMinutes": 540
+                }
+              ],
+              "habitLogs": [
+                {
+                  "id": 10,
+                  "habitId": 1,
+                  "dateEpochDay": 20800,
+                  "value": 1.0,
+                  "completed": true,
+                  "source": "MANUAL",
+                  "updatedAt": 1797000000000
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = BackupPayload.fromJson(v3Json)
+        assertEquals(3, parsed.schemaVersion)
+        assertEquals(1, parsed.habitLogs.size)
+        assertEquals(false, parsed.habitLogs.single().skipped)
     }
 
     @Test(expected = IllegalArgumentException::class)

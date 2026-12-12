@@ -160,7 +160,7 @@ class MedsViewModel(
     fun takeAllInBlock(group: TimeBlockGroup) {
         viewModelScope.launch {
             val targets = group.doses
-                .filter { !it.isTaken }
+                .filter { !it.isResolved }
                 .map { it.schedule.id to it.scheduledFor }
             repository.takeAllForTimeBlock(targets)
         }

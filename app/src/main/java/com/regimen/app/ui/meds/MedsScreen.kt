@@ -545,7 +545,7 @@ private fun ScheduledDoseCard(
     Card(
         onClick = onToggle,
         colors = CardDefaults.cardColors(
-            containerColor = if (dose.isTaken) {
+            containerColor = if (dose.isResolved) {
                 MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
             } else {
                 MaterialTheme.colorScheme.surfaceContainerHigh
@@ -589,9 +589,9 @@ private fun ScheduledDoseCard(
                             }
                         },
                         style = MaterialTheme.typography.titleMedium.copy(
-                            textDecoration = if (dose.isTaken) TextDecoration.LineThrough else TextDecoration.None
+                            textDecoration = if (dose.isResolved) TextDecoration.LineThrough else TextDecoration.None
                         ),
-                        color = if (dose.isTaken) {
+                        color = if (dose.isResolved) {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         } else {
                             MaterialTheme.colorScheme.onSurface
@@ -610,6 +610,22 @@ private fun ScheduledDoseCard(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+
+                if (!dose.isResolved) {
+                    TextButton(
+                        onClick = onSkip,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text("Skip")
+                    }
+                } else if (dose.isSkipped) {
+                    TextButton(
+                        onClick = onUndo,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text("Undo")
+                    }
                 }
 
                 Box {

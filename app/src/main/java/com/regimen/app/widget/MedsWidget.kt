@@ -67,9 +67,9 @@ class MedsWidget : GlanceAppWidget() {
 
     override val sizeMode: SizeMode = SizeMode.Responsive(
         setOf(
-            DpSize(110.dp, 48.dp),
-            DpSize(200.dp, 48.dp),
-            DpSize(200.dp, 110.dp)
+            DpSize(110.dp, 56.dp),
+            DpSize(210.dp, 56.dp),
+            DpSize(210.dp, 130.dp)
         )
     )
 
@@ -81,8 +81,8 @@ class MedsWidget : GlanceAppWidget() {
         provideContent {
             RegimenGlanceTheme.Apply {
                 val size = LocalSize.current
-                val isCompactSingle = size.width < 190.dp && size.height < 90.dp
-                MedsWidgetContent(snapshot = snapshot, isCompactSingle = isCompactSingle)
+                val showSingleCard = size.height < 120.dp
+                MedsWidgetContent(snapshot = snapshot, showSingleCard = showSingleCard)
             }
         }
     }
@@ -150,7 +150,7 @@ class MedsWidget : GlanceAppWidget() {
     @Composable
     private fun MedsWidgetContent(
         snapshot: MedsWidgetSnapshot,
-        isCompactSingle: Boolean
+        showSingleCard: Boolean
     ) {
         Column(
             modifier = GlanceModifier
@@ -199,9 +199,10 @@ class MedsWidget : GlanceAppWidget() {
                         )
                     )
                 }
-            } else if (isCompactSingle) {
+            } else if (showSingleCard) {
                 MedGroupRow(
                     group = snapshot.pendingGroups.first(),
+                    moreCount = (snapshot.pendingGroups.size - 1).coerceAtLeast(0),
                     modifier = GlanceModifier.fillMaxSize()
                 )
             } else {
@@ -247,6 +248,7 @@ class MedsWidget : GlanceAppWidget() {
     @Composable
     private fun MedGroupRow(
         group: WidgetMedGroupRow,
+        moreCount: Int = 0,
         modifier: GlanceModifier
     ) {
         Row(
@@ -271,10 +273,15 @@ class MedsWidget : GlanceAppWidget() {
                     )
                 )
                 val timeLabel = MedFormatters.formatMinutesOfDay(group.dueMinutes)
-                val subtitle = if (group.isOverdue) {
+                val baseSubtitle = if (group.isOverdue) {
                     "Overdue • $timeLabel • ${group.medNamesSummary}"
                 } else {
                     "Due $timeLabel • ${group.medNamesSummary}"
+                }
+                val subtitle = if (moreCount > 0) {
+                    "$baseSubtitle • +$moreCount more"
+                } else {
+                    baseSubtitle
                 }
                 Text(
                     text = subtitle,

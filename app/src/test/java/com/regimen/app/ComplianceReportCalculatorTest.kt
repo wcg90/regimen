@@ -119,15 +119,15 @@ class ComplianceReportCalculatorTest {
 
         val habitLogs = listOf(
             // Dec 7..11 (Mon..Fri): all 5 weekdays completed for Stretch
-            HabitLog(1L, 1L, LocalDate.of(2026, 12, 7).toEpochDay(), 1.0, true, HabitLogSource.MANUAL),
-            HabitLog(2L, 1L, LocalDate.of(2026, 12, 8).toEpochDay(), 1.0, true, HabitLogSource.MANUAL),
-            HabitLog(3L, 1L, LocalDate.of(2026, 12, 9).toEpochDay(), 1.0, true, HabitLogSource.MANUAL),
-            HabitLog(4L, 1L, LocalDate.of(2026, 12, 10).toEpochDay(), 1.0, true, HabitLogSource.MANUAL),
-            HabitLog(5L, 1L, LocalDate.of(2026, 12, 11).toEpochDay(), 1.0, true, HabitLogSource.MANUAL),
+            HabitLog(1L, 1L, LocalDate.of(2026, 12, 7).toEpochDay(), 1.0, true, source = HabitLogSource.MANUAL),
+            HabitLog(2L, 1L, LocalDate.of(2026, 12, 8).toEpochDay(), 1.0, true, source = HabitLogSource.MANUAL),
+            HabitLog(3L, 1L, LocalDate.of(2026, 12, 9).toEpochDay(), 1.0, true, source = HabitLogSource.MANUAL),
+            HabitLog(4L, 1L, LocalDate.of(2026, 12, 10).toEpochDay(), 1.0, true, source = HabitLogSource.MANUAL),
+            HabitLog(5L, 1L, LocalDate.of(2026, 12, 11).toEpochDay(), 1.0, true, source = HabitLogSource.MANUAL),
             // Week Dec 7..13: 3 walking sessions completed -> meets 3/week target
-            HabitLog(6L, 2L, LocalDate.of(2026, 12, 8).toEpochDay(), 35.0, true, HabitLogSource.HEALTH_CONNECT),
-            HabitLog(7L, 2L, LocalDate.of(2026, 12, 10).toEpochDay(), 40.0, true, HabitLogSource.HEALTH_CONNECT),
-            HabitLog(8L, 2L, LocalDate.of(2026, 12, 12).toEpochDay(), 30.0, true, HabitLogSource.HEALTH_CONNECT)
+            HabitLog(6L, 2L, LocalDate.of(2026, 12, 8).toEpochDay(), 35.0, true, source = HabitLogSource.HEALTH_CONNECT),
+            HabitLog(7L, 2L, LocalDate.of(2026, 12, 10).toEpochDay(), 40.0, true, source = HabitLogSource.HEALTH_CONNECT),
+            HabitLog(8L, 2L, LocalDate.of(2026, 12, 12).toEpochDay(), 30.0, true, source = HabitLogSource.HEALTH_CONNECT)
         )
 
         val report = ComplianceReportCalculator.calculate(

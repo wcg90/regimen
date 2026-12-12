@@ -33,7 +33,7 @@ data class BackupSummary(
 )
 
 object BackupPayload {
-    const val CURRENT_SCHEMA_VERSION = 3
+    const val CURRENT_SCHEMA_VERSION = 4
 
     fun toJson(data: BackupData): String {
         val root = JSONObject().apply {
@@ -135,6 +135,7 @@ object BackupPayload {
                         put("dateEpochDay", habitLog.dateEpochDay)
                         put("value", habitLog.value)
                         put("completed", habitLog.completed)
+                        put("skipped", habitLog.skipped)
                         put("source", habitLog.source.name)
                         put("updatedAt", habitLog.updatedAt)
                     }
@@ -344,6 +345,7 @@ object BackupPayload {
                         dateEpochDay = obj.getLong("dateEpochDay"),
                         value = obj.getDouble("value"),
                         completed = obj.getBoolean("completed"),
+                        skipped = obj.optBoolean("skipped", false),
                         source = source,
                         updatedAt = obj.getLong("updatedAt")
                     )

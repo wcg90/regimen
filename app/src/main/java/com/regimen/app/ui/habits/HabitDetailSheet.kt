@@ -43,6 +43,8 @@ import com.regimen.app.ui.meds.MedFormatters
 fun HabitDetailSheet(
     item: HabitItemUi,
     onDismiss: () -> Unit,
+    onSkipToday: () -> Unit,
+    onUnskipToday: () -> Unit,
     onEdit: () -> Unit,
     onArchive: () -> Unit,
     onDelete: () -> Unit
@@ -138,6 +140,22 @@ fun HabitDetailSheet(
                         )
                     }
                     ContributionHeatmapGrid(cells = stats.heatmap84Days)
+                }
+            }
+
+            if (item.isSkippedToday) {
+                FilledTonalButton(
+                    onClick = onUnskipToday,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Undo Skip Today")
+                }
+            } else if (!item.isCompletedToday) {
+                OutlinedButton(
+                    onClick = onSkipToday,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Skip Today")
                 }
             }
 

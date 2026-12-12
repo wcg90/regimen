@@ -22,7 +22,7 @@ data class TimeBlockGroup(
     val doses: List<ScheduledDoseItem>
 ) {
     val takenCount: Int get() = doses.count { it.isTaken }
-    val pendingCount: Int get() = doses.count { !it.isTaken }
+    val pendingCount: Int get() = doses.count { !it.isResolved }
 }
 
 data class PrnLogItem(

@@ -11,6 +11,8 @@ data class HabitItemUi(
     val stats: HabitStats
 ) {
     val isCompletedToday: Boolean get() = todayLog?.completed == true
+    val isSkippedToday: Boolean get() = todayLog?.skipped == true
+    val isResolvedToday: Boolean get() = isCompletedToday || isSkippedToday
     val todayValue: Double get() = todayLog?.value ?: 0.0
     val isFromHealthConnectToday: Boolean get() = todayLog?.source == HabitLogSource.HEALTH_CONNECT
 }

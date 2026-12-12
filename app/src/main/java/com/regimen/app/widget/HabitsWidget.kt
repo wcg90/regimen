@@ -58,16 +58,17 @@ private data class WidgetHabitRow(
 
 private data class HabitsWidgetSnapshot(
     val habits: List<WidgetHabitRow>,
-    val completedCount: Int
+    val completedCount: Int,
+    val totalActiveCount: Int
 )
 
 class HabitsWidget : GlanceAppWidget() {
 
     override val sizeMode: SizeMode = SizeMode.Responsive(
         setOf(
-            DpSize(110.dp, 48.dp),
-            DpSize(200.dp, 48.dp),
-            DpSize(200.dp, 110.dp)
+            DpSize(110.dp, 56.dp),
+            DpSize(210.dp, 56.dp),
+            DpSize(210.dp, 130.dp)
         )
     )
 
@@ -79,8 +80,8 @@ class HabitsWidget : GlanceAppWidget() {
         provideContent {
             RegimenGlanceTheme.Apply {
                 val size = LocalSize.current
-                val isCompactSingle = size.width < 190.dp && size.height < 90.dp
-                HabitsWidgetContent(snapshot = snapshot, isCompactSingle = isCompactSingle)
+                val showSingleCard = size.height < 120.dp
+                HabitsWidgetContent(snapshot = snapshot, showSingleCard = showSingleCard)
             }
         }
     }
@@ -96,6 +97,7 @@ class HabitsWidget : GlanceAppWidget() {
             .associateBy { it.habitId }
 
         val rows = activeHabits
+            .filter { logsByHabit[it.id]?.skipped != true }
             .map { habit ->
                 val log = logsByHabit[habit.id]
                 WidgetHabitRow(
@@ -119,14 +121,15 @@ class HabitsWidget : GlanceAppWidget() {
 
         return HabitsWidgetSnapshot(
             habits = rows,
-            completedCount = rows.count { it.completed }
+            completedCount = rows.count { it.completed },
+            totalActiveCount = activeHabits.size
         )
     }
 
     @Composable
     private fun HabitsWidgetContent(
         snapshot: HabitsWidgetSnapshot,
-        isCompactSingle: Boolean
+        showSingleCard: Boolean
     ) {
         Column(
             modifier = GlanceModifier
@@ -135,7 +138,7 @@ class HabitsWidget : GlanceAppWidget() {
                 .cornerRadius(16.dp)
                 .padding(10.dp)
         ) {
-            if (snapshot.habits.isEmpty()) {
+            if (snapshot.totalActiveCount == 0) {
                 Column(
                     modifier = GlanceModifier
                         .fillMaxSize()
@@ -151,10 +154,40 @@ class HabitsWidget : GlanceAppWidget() {
                         )
                     )
                 }
-            } else if (isCompactSingle) {
-                val nextHabit = snapshot.habits.first()
+            } else if (snapshot.habits.isEmpty() || (showSingleCard && snapshot.habits.none { !it.completed })) {
+                Column(
+                    modifier = GlanceModifier
+                        .fillMaxSize()
+                        .clickable(actionStartActivity<MainActivity>()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = "All caught up",
+                        style = TextStyle(
+                            color = GlanceTheme.colors.primary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    )
+                    Text(
+                        text = if (snapshot.habits.isEmpty()) {
+                            "All habits skipped today"
+                        } else {
+                            "${snapshot.completedCount}/${snapshot.habits.size} done today"
+                        },
+                        style = TextStyle(
+                            color = GlanceTheme.colors.onSurfaceVariant,
+                            fontSize = 11.sp
+                        )
+                    )
+                }
+            } else if (showSingleCard) {
+                val pendingHabits = snapshot.habits.filter { !it.completed }
+                val nextHabit = pendingHabits.first()
                 HabitRow(
                     habit = nextHabit,
+                    moreCount = (pendingHabits.size - 1).coerceAtLeast(0),
                     modifier = GlanceModifier.fillMaxSize()
                 )
             } else {
@@ -200,6 +233,7 @@ class HabitsWidget : GlanceAppWidget() {
     @Composable
     private fun HabitRow(
         habit: WidgetHabitRow,
+        moreCount: Int = 0,
         modifier: GlanceModifier
     ) {
         Row(
@@ -234,9 +268,10 @@ class HabitsWidget : GlanceAppWidget() {
                         "${MedFormatters.formatQuantity(habit.currentValue)}/${MedFormatters.formatQuantity(habit.targetValue)}$unitSuffix"
                     }
                 }
-                val detail = habit.reminderTimeMinutes?.let {
+                val baseDetail = habit.reminderTimeMinutes?.let {
                     "${MedFormatters.formatMinutesOfDay(it)} • $statusPart"
                 } ?: statusPart
+                val detail = if (moreCount > 0) "$baseDetail • +$moreCount more" else baseDetail
                 Text(
                     text = detail,
                     maxLines = 1,

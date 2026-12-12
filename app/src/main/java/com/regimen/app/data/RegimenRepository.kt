@@ -490,6 +490,7 @@ class RegimenRepository(
                         dateEpochDay = dateEpochDay,
                         value = nextValue,
                         completed = nextCompleted,
+                        skipped = false,
                         source = HabitLogSource.MANUAL,
                         updatedAt = nowMillis
                     )
@@ -499,6 +500,7 @@ class RegimenRepository(
                     existing.copy(
                         value = nextValue,
                         completed = nextCompleted,
+                        skipped = false,
                         source = HabitLogSource.MANUAL,
                         updatedAt = nowMillis
                     )
@@ -528,6 +530,7 @@ class RegimenRepository(
                         dateEpochDay = dateEpochDay,
                         value = safeValue,
                         completed = isCompleted,
+                        skipped = false,
                         source = HabitLogSource.MANUAL,
                         updatedAt = nowMillis
                     )
@@ -537,6 +540,61 @@ class RegimenRepository(
                     existing.copy(
                         value = safeValue,
                         completed = isCompleted,
+                        skipped = false,
+                        source = HabitLogSource.MANUAL,
+                        updatedAt = nowMillis
+                    )
+                )
+            }
+        }
+        onDataChanged()
+    }
+
+    suspend fun skipHabitForDate(
+        habitId: Long,
+        dateEpochDay: Long,
+        nowMillis: Long = System.currentTimeMillis()
+    ) {
+        database.withTransaction {
+            habitDao.getById(habitId) ?: return@withTransaction
+            val existing = habitLogDao.getByHabitAndDate(habitId, dateEpochDay)
+            if (existing == null) {
+                habitLogDao.insert(
+                    HabitLog(
+                        habitId = habitId,
+                        dateEpochDay = dateEpochDay,
+                        value = 0.0,
+                        completed = false,
+                        skipped = true,
+                        source = HabitLogSource.MANUAL,
+                        updatedAt = nowMillis
+                    )
+                )
+            } else {
+                habitLogDao.update(
+                    existing.copy(
+                        completed = false,
+                        skipped = true,
+                        source = HabitLogSource.MANUAL,
+                        updatedAt = nowMillis
+                    )
+                )
+            }
+        }
+        onDataChanged()
+    }
+
+    suspend fun unskipHabitForDate(
+        habitId: Long,
+        dateEpochDay: Long,
+        nowMillis: Long = System.currentTimeMillis()
+    ) {
+        database.withTransaction {
+            val existing = habitLogDao.getByHabitAndDate(habitId, dateEpochDay) ?: return@withTransaction
+            if (existing.skipped) {
+                habitLogDao.update(
+                    existing.copy(
+                        skipped = false,
                         source = HabitLogSource.MANUAL,
                         updatedAt = nowMillis
                     )
@@ -555,7 +613,7 @@ class RegimenRepository(
     ): Boolean {
         return database.withTransaction {
             val existing = habitLogDao.getByHabitAndDate(habitId, dateEpochDay)
-            if (existing?.source == HabitLogSource.MANUAL) {
+            if (existing?.source == HabitLogSource.MANUAL || existing?.skipped == true) {
                 return@withTransaction false
             }
             if (existing != null && existing.value == value && existing.completed == completed) {

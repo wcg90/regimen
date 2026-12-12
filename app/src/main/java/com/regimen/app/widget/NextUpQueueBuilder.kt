@@ -110,7 +110,7 @@ object NextUpQueueBuilder {
         for (habit in habits) {
             if (habit.isArchived) continue
             val todayLog = todayHabitLogByHabit[habit.id]
-            if (todayLog?.completed == true) continue
+            if (todayLog?.completed == true || todayLog?.skipped == true) continue
 
             val scheduledToday = when (habit.frequencyType) {
                 HabitFrequencyType.DAILY -> true

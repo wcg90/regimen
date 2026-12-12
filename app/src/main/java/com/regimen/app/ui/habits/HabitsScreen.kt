@@ -56,6 +56,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.regimen.app.data.entity.Habit
@@ -179,7 +180,9 @@ fun HabitsScreen(
                         onOpenDetail = { detailHabitId = item.habit.id },
                         onToggleYesNo = { viewModel.toggleYesNo(item.habit.id) },
                         onIncrement = { delta -> viewModel.adjustNumeric(item, delta) },
-                        onOpenNumericInput = { numericInputTarget = item }
+                        onOpenNumericInput = { numericInputTarget = item },
+                        onSkipToday = { viewModel.skipHabitToday(item.habit.id) },
+                        onUnskipToday = { viewModel.unskipHabitToday(item.habit.id) }
                     )
                 }
             }
@@ -201,6 +204,14 @@ fun HabitsScreen(
         HabitDetailSheet(
             item = item,
             onDismiss = { detailHabitId = null },
+            onSkipToday = {
+                detailHabitId = null
+                viewModel.skipHabitToday(item.habit.id)
+            },
+            onUnskipToday = {
+                detailHabitId = null
+                viewModel.unskipHabitToday(item.habit.id)
+            },
             onEdit = {
                 detailHabitId = null
                 editingHabit = item.habit
@@ -372,7 +383,9 @@ private fun HabitCard(
     onOpenDetail: () -> Unit,
     onToggleYesNo: () -> Unit,
     onIncrement: (Double) -> Unit,
-    onOpenNumericInput: () -> Unit
+    onOpenNumericInput: () -> Unit,
+    onSkipToday: () -> Unit,
+    onUnskipToday: () -> Unit
 ) {
     val habit = item.habit
     val stats = item.stats
@@ -380,7 +393,7 @@ private fun HabitCard(
     Card(
         onClick = onOpenDetail,
         colors = CardDefaults.cardColors(
-            containerColor = if (item.isCompletedToday) {
+            containerColor = if (item.isResolvedToday) {
                 MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
             } else {
                 MaterialTheme.colorScheme.surfaceContainerHigh
@@ -419,19 +432,34 @@ private fun HabitCard(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = habit.name,
-                        style = MaterialTheme.typography.titleMedium
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            textDecoration = if (item.isSkippedToday) {
+                                TextDecoration.LineThrough
+                            } else {
+                                TextDecoration.None
+                            }
+                        ),
+                        color = if (item.isResolvedToday) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        }
                     )
                     val freqText = buildString {
-                        append(
-                            when (habit.frequencyType) {
-                                HabitFrequencyType.DAILY -> "Daily"
-                                HabitFrequencyType.WEEKDAYS -> "Weekdays"
-                                HabitFrequencyType.X_PER_WEEK ->
-                                    "${stats.weekCompletedCount}/${stats.weekTargetCount} this week"
+                        if (item.isSkippedToday) {
+                            append("Skipped today")
+                        } else {
+                            append(
+                                when (habit.frequencyType) {
+                                    HabitFrequencyType.DAILY -> "Daily"
+                                    HabitFrequencyType.WEEKDAYS -> "Weekdays"
+                                    HabitFrequencyType.X_PER_WEEK ->
+                                        "${stats.weekCompletedCount}/${stats.weekTargetCount} this week"
+                                }
+                            )
+                            habit.reminderTimeMinutes?.let {
+                                append(" • ${MedFormatters.formatMinutesOfDay(it)}")
                             }
-                        )
-                        habit.reminderTimeMinutes?.let {
-                            append(" • ${MedFormatters.formatMinutesOfDay(it)}")
                         }
                     }
                     Text(
@@ -441,7 +469,25 @@ private fun HabitCard(
                     )
                 }
 
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (!item.isResolvedToday) {
+                    TextButton(
+                        onClick = onSkipToday,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text("Skip")
+                    }
+                } else if (item.isSkippedToday) {
+                    TextButton(
+                        onClick = onUnskipToday,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text("Undo")
+                    }
+                }
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     if (habit.healthConnectMetric != HealthConnectMetric.NONE) {
                         Surface(
                             color = MaterialTheme.colorScheme.secondaryContainer,

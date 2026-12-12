@@ -50,9 +50,9 @@ class NextUpWidget : GlanceAppWidget() {
 
     override val sizeMode: SizeMode = SizeMode.Responsive(
         setOf(
-            DpSize(110.dp, 48.dp), // 2x1 compact
-            DpSize(200.dp, 48.dp), // 3x1 scrollable bar
-            DpSize(200.dp, 110.dp) // 3x2+ expanded
+            DpSize(110.dp, 56.dp),  // 2x1 single-item
+            DpSize(210.dp, 56.dp),  // 3x1 single-item
+            DpSize(210.dp, 130.dp)  // 3x2+ expanded scrollable list
         )
     )
 
@@ -64,10 +64,10 @@ class NextUpWidget : GlanceAppWidget() {
         provideContent {
             RegimenGlanceTheme.Apply {
                 val size = LocalSize.current
-                val isCompactSingle = size.width < 190.dp && size.height < 90.dp
+                val showSingleCard = size.height < 120.dp
                 NextUpContent(
                     queue = queue,
-                    isCompactSingle = isCompactSingle
+                    showSingleCard = showSingleCard
                 )
             }
         }
@@ -111,7 +111,7 @@ class NextUpWidget : GlanceAppWidget() {
     @Composable
     private fun NextUpContent(
         queue: List<NextUpItem>,
-        isCompactSingle: Boolean
+        showSingleCard: Boolean
     ) {
         Column(
             modifier = GlanceModifier
@@ -144,9 +144,10 @@ class NextUpWidget : GlanceAppWidget() {
                         )
                     )
                 }
-            } else if (isCompactSingle) {
+            } else if (showSingleCard) {
                 NextUpRow(
                     item = queue.first(),
+                    moreCount = (queue.size - 1).coerceAtLeast(0),
                     modifier = GlanceModifier.fillMaxSize()
                 )
             } else {
@@ -167,6 +168,7 @@ class NextUpWidget : GlanceAppWidget() {
     @Composable
     private fun NextUpRow(
         item: NextUpItem,
+        moreCount: Int = 0,
         modifier: ModifierAlias = GlanceModifier
     ) {
         Row(
@@ -194,24 +196,30 @@ class NextUpWidget : GlanceAppWidget() {
                         fontWeight = FontWeight.Medium
                     )
                 )
-                val subtitle = when (item) {
-                    is NextUpItem.MedGroup -> {
-                        val timeText = MedFormatters.formatMinutesOfDay(item.dueMinutes)
-                        if (item.isOverdue) "Overdue • $timeText" else "Due $timeText"
+                val subtitle = buildString {
+                    val base = when (item) {
+                        is NextUpItem.MedGroup -> {
+                            val timeText = MedFormatters.formatMinutesOfDay(item.dueMinutes)
+                            if (item.isOverdue) "Overdue • $timeText" else "Due $timeText"
+                        }
+                        is NextUpItem.HabitTask -> {
+                            val timePrefix = item.dueMinutes?.let { minutes ->
+                                val t = MedFormatters.formatMinutesOfDay(minutes)
+                                if (item.isOverdue) "Overdue • $t" else "Due $t"
+                            }
+                            val progressSuffix = if (item.type == HabitType.NUMERIC) {
+                                val unitPart = item.unit?.let { " $it" }.orEmpty()
+                                "${MedFormatters.formatQuantity(item.currentValue)}/${MedFormatters.formatQuantity(item.targetValue)}$unitPart"
+                            } else {
+                                null
+                            }
+                            listOfNotNull(timePrefix, progressSuffix).joinToString(" • ")
+                                .ifEmpty { "Habit" }
+                        }
                     }
-                    is NextUpItem.HabitTask -> {
-                        val timePrefix = item.dueMinutes?.let { minutes ->
-                            val t = MedFormatters.formatMinutesOfDay(minutes)
-                            if (item.isOverdue) "Overdue • $t" else "Due $t"
-                        }
-                        val progressSuffix = if (item.type == HabitType.NUMERIC) {
-                            val unitPart = item.unit?.let { " $it" }.orEmpty()
-                            "${MedFormatters.formatQuantity(item.currentValue)}/${MedFormatters.formatQuantity(item.targetValue)}$unitPart"
-                        } else {
-                            null
-                        }
-                        listOfNotNull(timePrefix, progressSuffix).joinToString(" • ")
-                            .ifEmpty { "Habit" }
+                    append(base)
+                    if (moreCount > 0) {
+                        append(" • +$moreCount more")
                     }
                 }
                 Text(

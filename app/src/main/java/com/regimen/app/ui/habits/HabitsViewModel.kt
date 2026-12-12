@@ -91,7 +91,7 @@ class HabitsViewModel(
                     )
                 }
                 .sortedWith(
-                    compareBy<HabitItemUi> { it.isCompletedToday }
+                    compareBy<HabitItemUi> { it.isResolvedToday }
                         .thenBy { it.habit.reminderTimeMinutes ?: Int.MAX_VALUE }
                         .thenBy { it.habit.sortOrder }
                         .thenBy { it.habit.id }
@@ -213,6 +213,24 @@ class HabitsViewModel(
     fun deleteHabit(habitId: Long) {
         viewModelScope.launch {
             repository.deleteHabit(habitId)
+        }
+    }
+
+    fun skipHabitToday(habitId: Long) {
+        viewModelScope.launch {
+            repository.skipHabitForDate(
+                habitId = habitId,
+                dateEpochDay = LocalDate.now().toEpochDay()
+            )
+        }
+    }
+
+    fun unskipHabitToday(habitId: Long) {
+        viewModelScope.launch {
+            repository.unskipHabitForDate(
+                habitId = habitId,
+                dateEpochDay = LocalDate.now().toEpochDay()
+            )
         }
     }
 

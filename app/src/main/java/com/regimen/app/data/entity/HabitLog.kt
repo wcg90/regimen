@@ -28,6 +28,7 @@ data class HabitLog(
     val dateEpochDay: Long,
     val value: Double,
     val completed: Boolean,
+    val skipped: Boolean = false,
     val source: HabitLogSource = HabitLogSource.MANUAL,
     val updatedAt: Long = System.currentTimeMillis()
 )

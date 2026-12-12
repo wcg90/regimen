@@ -124,4 +124,43 @@ class NextUpQueueBuilderTest {
         assertFalse(queue[3].isOverdue)
         assertEquals("Hydrate", (queue[4] as NextUpItem.HabitTask).name)
     }
+
+    @Test
+    fun excludesSkippedHabitsFromQueue() {
+        val skippedHabit = Habit(
+            id = 200L,
+            name = "Cold Shower",
+            type = HabitType.YES_NO,
+            frequencyType = HabitFrequencyType.DAILY,
+            sortOrder = 0,
+            reminderTimeMinutes = 8 * 60
+        )
+        val pendingHabit = Habit(
+            id = 201L,
+            name = "Stretch",
+            type = HabitType.YES_NO,
+            frequencyType = HabitFrequencyType.DAILY,
+            sortOrder = 1,
+            reminderTimeMinutes = 9 * 60
+        )
+
+        val logs = listOf(
+            HabitLog(10L, 200L, today.toEpochDay(), value = 0.0, completed = false, skipped = true)
+        )
+
+        val queue = NextUpQueueBuilder.buildQueue(
+            medications = emptyList(),
+            schedules = emptyList(),
+            todayMedLogs = emptyList(),
+            habits = listOf(skippedHabit, pendingHabit),
+            todayHabitLogs = logs,
+            today = today,
+            nowMinutes = 10 * 60
+        )
+
+        assertEquals(1, queue.size)
+        val task = queue.single() as NextUpItem.HabitTask
+        assertEquals(201L, task.habitId)
+        assertEquals("Stretch", task.name)
+    }
 }
