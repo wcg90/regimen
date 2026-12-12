@@ -427,6 +427,7 @@ class RegimenRepository(
             habit.targetValue?.takeIf { it > 0.0 }
         }
         val cleanFrequencyTarget = habit.frequencyTarget.coerceIn(1, 7)
+        val cleanReminderTime = habit.reminderTimeMinutes?.coerceIn(0, 23 * 60 + 59)
 
         val savedId = database.withTransaction {
             if (habit.id == 0L) {
@@ -437,7 +438,8 @@ class RegimenRepository(
                         targetValue = cleanTarget,
                         unit = cleanUnit,
                         frequencyTarget = cleanFrequencyTarget,
-                        sortOrder = sortOrder
+                        sortOrder = sortOrder,
+                        reminderTimeMinutes = cleanReminderTime
                     )
                 )
             } else {
@@ -445,7 +447,8 @@ class RegimenRepository(
                     name = cleanName,
                     targetValue = cleanTarget,
                     unit = cleanUnit,
-                    frequencyTarget = cleanFrequencyTarget
+                    frequencyTarget = cleanFrequencyTarget,
+                    reminderTimeMinutes = cleanReminderTime
                 )
                 habitDao.update(updated)
                 updated.id

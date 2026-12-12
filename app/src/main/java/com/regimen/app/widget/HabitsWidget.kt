@@ -2,18 +2,21 @@ package com.regimen.app.widget
 
 import android.content.Context
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.Button
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
+import androidx.glance.LocalSize
 import androidx.glance.action.ActionParameters
 import androidx.glance.action.actionParametersOf
 import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
+import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.ActionCallback
 import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.cornerRadius
@@ -49,7 +52,8 @@ private data class WidgetHabitRow(
     val completed: Boolean,
     val currentValue: Double,
     val targetValue: Double,
-    val unit: String?
+    val unit: String?,
+    val reminderTimeMinutes: Int?
 )
 
 private data class HabitsWidgetSnapshot(
@@ -59,6 +63,14 @@ private data class HabitsWidgetSnapshot(
 
 class HabitsWidget : GlanceAppWidget() {
 
+    override val sizeMode: SizeMode = SizeMode.Responsive(
+        setOf(
+            DpSize(110.dp, 48.dp),
+            DpSize(200.dp, 48.dp),
+            DpSize(200.dp, 110.dp)
+        )
+    )
+
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val snapshot = withContext(Dispatchers.IO) {
             loadSnapshot(context)
@@ -66,7 +78,9 @@ class HabitsWidget : GlanceAppWidget() {
 
         provideContent {
             RegimenGlanceTheme.Apply {
-                HabitsWidgetContent(snapshot)
+                val size = LocalSize.current
+                val isCompactSingle = size.width < 190.dp && size.height < 90.dp
+                HabitsWidgetContent(snapshot = snapshot, isCompactSingle = isCompactSingle)
             }
         }
     }
@@ -77,23 +91,31 @@ class HabitsWidget : GlanceAppWidget() {
 
         val activeHabits = db.habitDao().getAll()
             .filter { !it.isArchived }
-            .sortedWith(compareBy({ it.sortOrder }, { it.id }))
         val logsByHabit = db.habitLogDao().getAll()
             .filter { it.dateEpochDay == todayEpochDay }
             .associateBy { it.habitId }
 
-        val rows = activeHabits.map { habit ->
-            val log = logsByHabit[habit.id]
-            WidgetHabitRow(
-                habitId = habit.id,
-                name = habit.name,
-                type = habit.type,
-                completed = log?.completed == true,
-                currentValue = log?.value ?: 0.0,
-                targetValue = (habit.targetValue ?: 1.0).coerceAtLeast(0.1),
-                unit = habit.unit
+        val rows = activeHabits
+            .map { habit ->
+                val log = logsByHabit[habit.id]
+                WidgetHabitRow(
+                    habitId = habit.id,
+                    name = habit.name,
+                    type = habit.type,
+                    completed = log?.completed == true,
+                    currentValue = log?.value ?: 0.0,
+                    targetValue = (habit.targetValue ?: 1.0).coerceAtLeast(0.1),
+                    unit = habit.unit,
+                    reminderTimeMinutes = habit.reminderTimeMinutes
+                ) to habit.sortOrder
+            }
+            .sortedWith(
+                compareBy<Pair<WidgetHabitRow, Int>> { it.first.completed }
+                    .thenBy { it.first.reminderTimeMinutes ?: Int.MAX_VALUE }
+                    .thenBy { it.second }
+                    .thenBy { it.first.habitId }
             )
-        }
+            .map { it.first }
 
         return HabitsWidgetSnapshot(
             habits = rows,
@@ -102,41 +124,17 @@ class HabitsWidget : GlanceAppWidget() {
     }
 
     @Composable
-    private fun HabitsWidgetContent(snapshot: HabitsWidgetSnapshot) {
+    private fun HabitsWidgetContent(
+        snapshot: HabitsWidgetSnapshot,
+        isCompactSingle: Boolean
+    ) {
         Column(
             modifier = GlanceModifier
                 .fillMaxSize()
                 .background(GlanceTheme.colors.background)
                 .cornerRadius(16.dp)
-                .padding(12.dp)
+                .padding(10.dp)
         ) {
-            Row(
-                modifier = GlanceModifier
-                    .fillMaxWidth()
-                    .clickable(actionStartActivity<MainActivity>()),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Today's Habits",
-                    style = TextStyle(
-                        color = GlanceTheme.colors.onBackground,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold
-                    ),
-                    modifier = GlanceModifier.defaultWeight()
-                )
-                Text(
-                    text = "${snapshot.completedCount}/${snapshot.habits.size}",
-                    style = TextStyle(
-                        color = GlanceTheme.colors.primary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                )
-            }
-
-            Spacer(GlanceModifier.height(8.dp))
-
             if (snapshot.habits.isEmpty()) {
                 Column(
                     modifier = GlanceModifier
@@ -153,76 +151,123 @@ class HabitsWidget : GlanceAppWidget() {
                         )
                     )
                 }
+            } else if (isCompactSingle) {
+                val nextHabit = snapshot.habits.first()
+                HabitRow(
+                    habit = nextHabit,
+                    modifier = GlanceModifier.fillMaxSize()
+                )
             } else {
+                Row(
+                    modifier = GlanceModifier
+                        .fillMaxWidth()
+                        .clickable(actionStartActivity<MainActivity>()),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Habits",
+                        style = TextStyle(
+                            color = GlanceTheme.colors.onBackground,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        modifier = GlanceModifier.defaultWeight()
+                    )
+                    Text(
+                        text = "${snapshot.completedCount}/${snapshot.habits.size}",
+                        style = TextStyle(
+                            color = GlanceTheme.colors.primary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    )
+                }
+                Spacer(GlanceModifier.height(4.dp))
                 LazyColumn(modifier = GlanceModifier.fillMaxSize()) {
                     items(snapshot.habits, itemId = { it.habitId }) { habit ->
-                        Row(
+                        HabitRow(
+                            habit = habit,
                             modifier = GlanceModifier
                                 .fillMaxWidth()
-                                .padding(vertical = 4.dp)
-                                .background(GlanceTheme.colors.surfaceVariant)
-                                .cornerRadius(10.dp)
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(
-                                modifier = GlanceModifier
-                                    .defaultWeight()
-                                    .clickable(actionStartActivity<MainActivity>())
-                            ) {
-                                Text(
-                                    text = habit.name,
-                                    style = TextStyle(
-                                        color = if (habit.completed) {
-                                            GlanceTheme.colors.primary
-                                        } else {
-                                            GlanceTheme.colors.onSurface
-                                        },
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                )
-                                val detail = when (habit.type) {
-                                    HabitType.YES_NO -> if (habit.completed) "Done" else "Pending"
-                                    HabitType.NUMERIC -> {
-                                        val unitSuffix = habit.unit?.let { " $it" }.orEmpty()
-                                        "${MedFormatters.formatQuantity(habit.currentValue)} / ${MedFormatters.formatQuantity(habit.targetValue)}$unitSuffix"
-                                    }
-                                }
-                                Text(
-                                    text = detail,
-                                    style = TextStyle(
-                                        color = GlanceTheme.colors.onSurfaceVariant,
-                                        fontSize = 11.sp
-                                    )
-                                )
-                            }
-
-                            Spacer(GlanceModifier.width(8.dp))
-
-                            when (habit.type) {
-                                HabitType.YES_NO -> {
-                                    Button(
-                                        text = if (habit.completed) "Undo" else "Done",
-                                        onClick = actionRunCallback<ToggleHabitWidgetAction>(
-                                            actionParametersOf(PARAM_HABIT_ID to habit.habitId)
-                                        )
-                                    )
-                                }
-                                HabitType.NUMERIC -> {
-                                    Button(
-                                        text = "+1",
-                                        onClick = actionRunCallback<IncrementHabitWidgetAction>(
-                                            actionParametersOf(
-                                                PARAM_HABIT_ID to habit.habitId,
-                                                PARAM_CURRENT_VALUE to habit.currentValue
-                                            )
-                                        )
-                                    )
-                                }
-                            }
-                        }
+                                .padding(vertical = 2.dp)
+                        )
                     }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun HabitRow(
+        habit: WidgetHabitRow,
+        modifier: GlanceModifier
+    ) {
+        Row(
+            modifier = modifier
+                .background(GlanceTheme.colors.surfaceVariant)
+                .cornerRadius(12.dp)
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                modifier = GlanceModifier
+                    .defaultWeight()
+                    .clickable(actionStartActivity<MainActivity>())
+            ) {
+                Text(
+                    text = habit.name,
+                    maxLines = 1,
+                    style = TextStyle(
+                        color = if (habit.completed) {
+                            GlanceTheme.colors.primary
+                        } else {
+                            GlanceTheme.colors.onSurface
+                        },
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                )
+                val statusPart = when (habit.type) {
+                    HabitType.YES_NO -> if (habit.completed) "Done" else "Pending"
+                    HabitType.NUMERIC -> {
+                        val unitSuffix = habit.unit?.let { " $it" }.orEmpty()
+                        "${MedFormatters.formatQuantity(habit.currentValue)}/${MedFormatters.formatQuantity(habit.targetValue)}$unitSuffix"
+                    }
+                }
+                val detail = habit.reminderTimeMinutes?.let {
+                    "${MedFormatters.formatMinutesOfDay(it)} • $statusPart"
+                } ?: statusPart
+                Text(
+                    text = detail,
+                    maxLines = 1,
+                    style = TextStyle(
+                        color = GlanceTheme.colors.onSurfaceVariant,
+                        fontSize = 11.sp
+                    )
+                )
+            }
+
+            Spacer(GlanceModifier.width(6.dp))
+
+            when (habit.type) {
+                HabitType.YES_NO -> {
+                    Button(
+                        text = if (habit.completed) "Undo" else "Done",
+                        onClick = actionRunCallback<ToggleHabitWidgetAction>(
+                            actionParametersOf(PARAM_HABIT_ID to habit.habitId)
+                        )
+                    )
+                }
+                HabitType.NUMERIC -> {
+                    Button(
+                        text = "+1",
+                        onClick = actionRunCallback<IncrementHabitWidgetAction>(
+                            actionParametersOf(
+                                PARAM_HABIT_ID to habit.habitId,
+                                PARAM_CURRENT_VALUE to habit.currentValue
+                            )
+                        )
+                    )
                 }
             }
         }

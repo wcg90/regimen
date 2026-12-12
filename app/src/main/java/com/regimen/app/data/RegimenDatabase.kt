@@ -26,7 +26,7 @@ import com.regimen.app.data.entity.Medication
         Habit::class,
         HabitLog::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -86,6 +86,12 @@ abstract class RegimenDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `habits` ADD COLUMN `reminderTimeMinutes` INTEGER")
+            }
+        }
+
         @Volatile
         private var instance: RegimenDatabase? = null
 
@@ -96,7 +102,7 @@ abstract class RegimenDatabase : RoomDatabase() {
                     RegimenDatabase::class.java,
                     "regimen.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { instance = it }
             }

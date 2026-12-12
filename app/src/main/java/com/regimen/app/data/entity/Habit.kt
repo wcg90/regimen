@@ -19,5 +19,6 @@ data class Habit(
     val healthConnectMetric: HealthConnectMetric = HealthConnectMetric.NONE,
     val sortOrder: Int = 0,
     val isArchived: Boolean = false,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val reminderTimeMinutes: Int? = null
 )

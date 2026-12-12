@@ -33,7 +33,7 @@ data class BackupSummary(
 )
 
 object BackupPayload {
-    const val CURRENT_SCHEMA_VERSION = 2
+    const val CURRENT_SCHEMA_VERSION = 3
 
     fun toJson(data: BackupData): String {
         val root = JSONObject().apply {
@@ -116,6 +116,11 @@ object BackupPayload {
                         put("sortOrder", habit.sortOrder)
                         put("isArchived", habit.isArchived)
                         put("createdAt", habit.createdAt)
+                        if (habit.reminderTimeMinutes != null) {
+                            put("reminderTimeMinutes", habit.reminderTimeMinutes)
+                        } else {
+                            put("reminderTimeMinutes", JSONObject.NULL)
+                        }
                     }
                 )
             }
@@ -148,7 +153,7 @@ object BackupPayload {
         }
 
         val schemaVersion = root.optInt("schemaVersion", -1)
-        require(schemaVersion == 1 || schemaVersion == CURRENT_SCHEMA_VERSION) {
+        require(schemaVersion in 1..CURRENT_SCHEMA_VERSION) {
             "Unsupported backup schemaVersion: $schemaVersion"
         }
 
@@ -305,7 +310,12 @@ object BackupPayload {
                         healthConnectMetric = metric,
                         sortOrder = obj.getInt("sortOrder"),
                         isArchived = obj.getBoolean("isArchived"),
-                        createdAt = obj.getLong("createdAt")
+                        createdAt = obj.getLong("createdAt"),
+                        reminderTimeMinutes = if (!obj.has("reminderTimeMinutes") || obj.isNull("reminderTimeMinutes")) {
+                            null
+                        } else {
+                            obj.getInt("reminderTimeMinutes")
+                        }
                     )
                 )
             }

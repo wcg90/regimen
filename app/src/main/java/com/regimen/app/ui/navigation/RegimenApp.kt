@@ -23,6 +23,9 @@ import com.regimen.app.ui.meds.MedsScreen
 import com.regimen.app.ui.meds.MedsViewModel
 import com.regimen.app.ui.reports.ReportsScreen
 import com.regimen.app.ui.reports.ReportsViewModel
+import com.regimen.app.ui.settings.SettingsScreen
+
+private const val SETTINGS_ROUTE = "settings"
 
 @Composable
 fun RegimenApp(
@@ -38,34 +41,43 @@ fun RegimenApp(
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
+    val isSettingsRoute = currentDestination?.route == SETTINGS_ROUTE
+
+    val openSettings = {
+        navController.navigate(SETTINGS_ROUTE) {
+            launchSingleTop = true
+        }
+    }
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         bottomBar = {
-            NavigationBar {
-                RegimenDestination.entries.forEach { destination ->
-                    val selected = currentDestination?.hierarchy?.any {
-                        it.route == destination.route
-                    } == true
-                    NavigationBarItem(
-                        selected = selected,
-                        onClick = {
-                            navController.navigate(destination.route) {
-                                popUpTo(navController.graph.findStartDestination().id) {
-                                    saveState = true
+            if (!isSettingsRoute) {
+                NavigationBar {
+                    RegimenDestination.entries.forEach { destination ->
+                        val selected = currentDestination?.hierarchy?.any {
+                            it.route == destination.route
+                        } == true
+                        NavigationBarItem(
+                            selected = selected,
+                            onClick = {
+                                navController.navigate(destination.route) {
+                                    popUpTo(navController.graph.findStartDestination().id) {
+                                        saveState = true
+                                    }
+                                    launchSingleTop = true
+                                    restoreState = true
                                 }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
-                        icon = {
-                            Icon(
-                                imageVector = if (selected) destination.selectedIcon else destination.unselectedIcon,
-                                contentDescription = destination.label
-                            )
-                        },
-                        label = { Text(destination.label) }
-                    )
+                            },
+                            icon = {
+                                Icon(
+                                    imageVector = if (selected) destination.selectedIcon else destination.unselectedIcon,
+                                    contentDescription = destination.label
+                                )
+                            },
+                            label = { Text(destination.label) }
+                        )
+                    }
                 }
             }
         }
@@ -82,22 +94,31 @@ fun RegimenApp(
                     viewModel = medsViewModel,
                     hasNotificationPermission = hasNotificationPermission,
                     onRequestNotificationPermission = onRequestNotificationPermission,
-                    onRequestExactAlarmPermission = onRequestExactAlarmPermission
+                    onRequestExactAlarmPermission = onRequestExactAlarmPermission,
+                    onOpenSettings = openSettings
                 )
             }
             composable(RegimenDestination.HABITS.route) {
                 HabitsScreen(
                     viewModel = habitsViewModel,
-                    onRequestHealthConnectPermissions = onRequestHealthConnectPermissions
+                    onRequestHealthConnectPermissions = onRequestHealthConnectPermissions,
+                    onOpenSettings = openSettings
                 )
             }
             composable(RegimenDestination.REPORTS.route) {
                 ReportsScreen(
                     viewModel = reportsViewModel,
+                    onOpenSettings = openSettings
+                )
+            }
+            composable(SETTINGS_ROUTE) {
+                SettingsScreen(
+                    viewModel = reportsViewModel,
                     hasNotificationPermission = hasNotificationPermission,
                     onRequestNotificationPermission = onRequestNotificationPermission,
                     onRequestExactAlarmPermission = onRequestExactAlarmPermission,
-                    onRequestHealthConnectPermissions = onRequestHealthConnectPermissions
+                    onRequestHealthConnectPermissions = onRequestHealthConnectPermissions,
+                    onNavigateBack = { navController.popBackStack() }
                 )
             }
         }

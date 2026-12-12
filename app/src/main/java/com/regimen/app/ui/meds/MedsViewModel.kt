@@ -87,16 +87,20 @@ class MedsViewModel(
             val timeBlockGroups = todayDoses
                 .groupBy { it.schedule.timeBlock }
                 .entries
-                .sortedBy { it.key.sortOrder }
                 .map { (block, items) ->
                     TimeBlockGroup(
                         timeBlock = block,
                         doses = items.sortedWith(
-                            compareBy<ScheduledDoseItem> { it.schedule.timeMinutes }
+                            compareBy<ScheduledDoseItem> { it.isResolved }
+                                .thenBy { it.schedule.timeMinutes }
                                 .thenBy { it.medication.name.lowercase() }
                         )
                     )
                 }
+                .sortedWith(
+                    compareBy<TimeBlockGroup> { group -> group.doses.all { it.isResolved } }
+                        .thenBy { it.timeBlock.sortOrder }
+                )
 
             val prnMeds = medications.filter { it.isActive && it.isPrn }
             val todayPrnLogs = logs

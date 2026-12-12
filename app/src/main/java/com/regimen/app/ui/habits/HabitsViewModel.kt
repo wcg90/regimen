@@ -74,21 +74,28 @@ class HabitsViewModel(
             val active = allHabits.filter { !it.isArchived }
             val archived = allHabits.filter { it.isArchived }
 
-            val activeItems = active.map { habit ->
-                val habitLogs = logsByHabit[habit.id].orEmpty()
-                val todayLog = habitLogs.firstOrNull { it.dateEpochDay == todayEpochDay }
-                val stats = HabitStatsCalculator.calculate(
-                    habit = habit,
-                    logs = habitLogs,
-                    today = today,
-                    zoneId = zone
+            val activeItems = active
+                .map { habit ->
+                    val habitLogs = logsByHabit[habit.id].orEmpty()
+                    val todayLog = habitLogs.firstOrNull { it.dateEpochDay == todayEpochDay }
+                    val stats = HabitStatsCalculator.calculate(
+                        habit = habit,
+                        logs = habitLogs,
+                        today = today,
+                        zoneId = zone
+                    )
+                    HabitItemUi(
+                        habit = habit,
+                        todayLog = todayLog,
+                        stats = stats
+                    )
+                }
+                .sortedWith(
+                    compareBy<HabitItemUi> { it.isCompletedToday }
+                        .thenBy { it.habit.reminderTimeMinutes ?: Int.MAX_VALUE }
+                        .thenBy { it.habit.sortOrder }
+                        .thenBy { it.habit.id }
                 )
-                HabitItemUi(
-                    habit = habit,
-                    todayLog = todayLog,
-                    stats = stats
-                )
-            }
 
             HabitsUiState(
                 dateLabel = dateLabel,

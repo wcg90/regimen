@@ -2,18 +2,21 @@ package com.regimen.app.widget
 
 import android.content.Context
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.Button
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
+import androidx.glance.LocalSize
 import androidx.glance.action.ActionParameters
 import androidx.glance.action.actionParametersOf
 import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
+import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.ActionCallback
 import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.cornerRadius
@@ -43,25 +46,32 @@ import com.regimen.app.ui.meds.MedFormatters
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZoneId
 
-private data class WidgetDoseRow(
-    val scheduleId: Long,
-    val medName: String,
-    val dosage: String,
-    val timeLabel: String,
-    val scheduledFor: Long,
-    val isLowSupply: Boolean
+private data class WidgetMedGroupRow(
+    val timeBlock: TimeBlock,
+    val dueMinutes: Int,
+    val pendingCount: Int,
+    val isOverdue: Boolean,
+    val medNamesSummary: String
 )
 
 private data class MedsWidgetSnapshot(
-    val activeBlock: TimeBlock?,
-    val remainingDoses: List<WidgetDoseRow>,
+    val pendingGroups: List<WidgetMedGroupRow>,
     val totalTodayCount: Int,
     val takenTodayCount: Int
 )
 
 class MedsWidget : GlanceAppWidget() {
+
+    override val sizeMode: SizeMode = SizeMode.Responsive(
+        setOf(
+            DpSize(110.dp, 48.dp),
+            DpSize(200.dp, 48.dp),
+            DpSize(200.dp, 110.dp)
+        )
+    )
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val snapshot = withContext(Dispatchers.IO) {
@@ -70,7 +80,9 @@ class MedsWidget : GlanceAppWidget() {
 
         provideContent {
             RegimenGlanceTheme.Apply {
-                MedsWidgetContent(snapshot)
+                val size = LocalSize.current
+                val isCompactSingle = size.width < 190.dp && size.height < 90.dp
+                MedsWidgetContent(snapshot = snapshot, isCompactSingle = isCompactSingle)
             }
         }
     }
@@ -79,111 +91,74 @@ class MedsWidget : GlanceAppWidget() {
         val db = (context.applicationContext as RegimenApplication).container.database
         val zone = ZoneId.systemDefault()
         val today = LocalDate.now(zone)
+        val nowTime = LocalTime.now(zone)
+        val nowMinutes = nowTime.hour * 60 + nowTime.minute
         val dayStart = today.atStartOfDay(zone).toInstant().toEpochMilli()
         val dayEnd = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
 
-        val medsById = db.medicationDao().getAll().associateBy { it.id }
+        val medsById = db.medicationDao().getAll()
+            .filter { it.isActive && !it.isPrn }
+            .associateBy { it.id }
         val schedules = db.medScheduleDao().getActiveSchedules()
         val todayLogsBySchedule = db.medLogDao().getAll()
             .filter { it.scheduleId != null && it.scheduledFor >= dayStart && it.scheduledFor < dayEnd }
             .associateBy { it.scheduleId!! }
 
-        val todayItems = schedules
-            .filter { DaysOfWeekMask.contains(it.daysOfWeekMask, today.dayOfWeek) }
-            .mapNotNull { schedule ->
-                val med = medsById[schedule.medId] ?: return@mapNotNull null
-                val log = todayLogsBySchedule[schedule.id]
-                val scheduledFor = AlarmTimeCalculator.scheduledForDateMillis(
-                    date = today,
-                    timeMinutes = schedule.timeMinutes,
-                    zoneId = zone
-                )
-                Triple(schedule, med, log to scheduledFor)
-            }
-
-        val takenToday = todayItems.count { it.third.first?.status == MedLogStatus.TAKEN }
-        val pendingByBlock = todayItems
-            .filter { it.third.first == null }
-            .groupBy { it.first.timeBlock }
-
-        val activeBlock = TimeBlock.entries
-            .sortedBy { it.sortOrder }
-            .firstOrNull { block -> !pendingByBlock[block].isNullOrEmpty() }
-
-        val rows = if (activeBlock != null) {
-            pendingByBlock[activeBlock].orEmpty()
-                .sortedBy { it.first.timeMinutes }
-                .map { (schedule, med, pair) ->
-                    WidgetDoseRow(
-                        scheduleId = schedule.id,
-                        medName = med.name,
-                        dosage = med.formattedDosage(),
-                        timeLabel = MedFormatters.formatMinutesOfDay(schedule.timeMinutes),
-                        scheduledFor = pair.second,
-                        isLowSupply = med.isLowSupply()
-                    )
-                }
-        } else {
-            emptyList()
+        val todaySchedules = schedules.filter {
+            it.medId in medsById && DaysOfWeekMask.contains(it.daysOfWeekMask, today.dayOfWeek)
         }
 
+        val takenToday = todaySchedules.count { todayLogsBySchedule[it.id]?.status == MedLogStatus.TAKEN }
+
+        // Only include schedules with NO log today (neither TAKEN nor SKIPPED).
+        val pendingGroups = todaySchedules
+            .filter { todayLogsBySchedule[it.id] == null }
+            .groupBy { it.timeBlock }
+            .entries
+            .map { (block, blockSchedules) ->
+                val earliestDue = blockSchedules.minOf { it.timeMinutes }
+                val names = blockSchedules
+                    .sortedBy { it.timeMinutes }
+                    .mapNotNull { medsById[it.medId]?.name }
+                    .distinct()
+                val summary = when {
+                    names.isEmpty() -> "${blockSchedules.size} due"
+                    names.size <= 2 -> names.joinToString(", ")
+                    else -> "${names[0]}, ${names[1]} +${names.size - 2}"
+                }
+                WidgetMedGroupRow(
+                    timeBlock = block,
+                    dueMinutes = earliestDue,
+                    pendingCount = blockSchedules.size,
+                    isOverdue = earliestDue <= nowMinutes,
+                    medNamesSummary = summary
+                )
+            }
+            .sortedWith(
+                compareByDescending<WidgetMedGroupRow> { it.isOverdue }
+                    .thenBy { it.dueMinutes }
+                    .thenBy { it.timeBlock.sortOrder }
+            )
+
         return MedsWidgetSnapshot(
-            activeBlock = activeBlock,
-            remainingDoses = rows,
-            totalTodayCount = todayItems.size,
+            pendingGroups = pendingGroups,
+            totalTodayCount = todaySchedules.size,
             takenTodayCount = takenToday
         )
     }
 
     @Composable
-    private fun MedsWidgetContent(snapshot: MedsWidgetSnapshot) {
+    private fun MedsWidgetContent(
+        snapshot: MedsWidgetSnapshot,
+        isCompactSingle: Boolean
+    ) {
         Column(
             modifier = GlanceModifier
                 .fillMaxSize()
                 .background(GlanceTheme.colors.background)
                 .cornerRadius(16.dp)
-                .padding(12.dp)
+                .padding(10.dp)
         ) {
-            Row(
-                modifier = GlanceModifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(
-                    modifier = GlanceModifier
-                        .defaultWeight()
-                        .clickable(actionStartActivity<MainActivity>())
-                ) {
-                    Text(
-                        text = snapshot.activeBlock?.displayName ?: "Today's Meds",
-                        style = TextStyle(
-                            color = GlanceTheme.colors.onBackground,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    )
-                    Text(
-                        text = "${snapshot.takenTodayCount}/${snapshot.totalTodayCount} taken today",
-                        style = TextStyle(
-                            color = GlanceTheme.colors.onSurfaceVariant,
-                            fontSize = 12.sp
-                        )
-                    )
-                }
-
-                if (snapshot.activeBlock != null && snapshot.remainingDoses.isNotEmpty()) {
-                    Button(
-                        text = "Take All",
-                        onClick = actionRunCallback<TakeAllBlockWidgetAction>(
-                            actionParametersOf(
-                                PARAM_TIME_BLOCK to snapshot.activeBlock.name
-                            )
-                        )
-                    )
-                }
-            }
-
-            Spacer(GlanceModifier.height(8.dp))
-
             if (snapshot.totalTodayCount == 0) {
                 Column(
                     modifier = GlanceModifier
@@ -200,7 +175,7 @@ class MedsWidget : GlanceAppWidget() {
                         )
                     )
                 }
-            } else if (snapshot.remainingDoses.isEmpty()) {
+            } else if (snapshot.pendingGroups.isEmpty()) {
                 Column(
                     modifier = GlanceModifier
                         .fillMaxSize()
@@ -209,100 +184,127 @@ class MedsWidget : GlanceAppWidget() {
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        text = "All caught up for today",
+                        text = "All caught up",
                         style = TextStyle(
                             color = GlanceTheme.colors.primary,
                             fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    )
+                    Text(
+                        text = "${snapshot.takenTodayCount}/${snapshot.totalTodayCount} taken today",
+                        style = TextStyle(
+                            color = GlanceTheme.colors.onSurfaceVariant,
+                            fontSize = 11.sp
+                        )
+                    )
+                }
+            } else if (isCompactSingle) {
+                MedGroupRow(
+                    group = snapshot.pendingGroups.first(),
+                    modifier = GlanceModifier.fillMaxSize()
+                )
+            } else {
+                Row(
+                    modifier = GlanceModifier
+                        .fillMaxWidth()
+                        .clickable(actionStartActivity<MainActivity>()),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Meds",
+                        style = TextStyle(
+                            color = GlanceTheme.colors.onBackground,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        modifier = GlanceModifier.defaultWeight()
+                    )
+                    Text(
+                        text = "${snapshot.takenTodayCount}/${snapshot.totalTodayCount}",
+                        style = TextStyle(
+                            color = GlanceTheme.colors.primary,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.Medium
                         )
                     )
                 }
-            } else {
+                Spacer(GlanceModifier.height(4.dp))
                 LazyColumn(modifier = GlanceModifier.fillMaxSize()) {
-                    items(snapshot.remainingDoses, itemId = { it.scheduleId }) { dose ->
-                        Row(
+                    items(snapshot.pendingGroups, itemId = { it.timeBlock.ordinal.toLong() }) { group ->
+                        MedGroupRow(
+                            group = group,
                             modifier = GlanceModifier
                                 .fillMaxWidth()
-                                .padding(vertical = 4.dp)
-                                .background(GlanceTheme.colors.surfaceVariant)
-                                .cornerRadius(10.dp)
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(
-                                modifier = GlanceModifier
-                                    .defaultWeight()
-                                    .clickable(actionStartActivity<MainActivity>())
-                            ) {
-                                Text(
-                                    text = if (dose.dosage.isNotEmpty()) {
-                                        "${dose.medName} • ${dose.dosage}"
-                                    } else {
-                                        dose.medName
-                                    },
-                                    style = TextStyle(
-                                        color = GlanceTheme.colors.onSurface,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                )
-                                val subtitle = if (dose.isLowSupply) {
-                                    "${dose.timeLabel} • Low supply"
-                                } else {
-                                    dose.timeLabel
-                                }
-                                Text(
-                                    text = subtitle,
-                                    style = TextStyle(
-                                        color = if (dose.isLowSupply) {
-                                            GlanceTheme.colors.tertiary
-                                        } else {
-                                            GlanceTheme.colors.onSurfaceVariant
-                                        },
-                                        fontSize = 11.sp
-                                    )
-                                )
-                            }
-
-                            Spacer(GlanceModifier.width(8.dp))
-
-                            Button(
-                                text = "Take",
-                                onClick = actionRunCallback<TakeDoseWidgetAction>(
-                                    actionParametersOf(
-                                        PARAM_SCHEDULE_ID to dose.scheduleId,
-                                        PARAM_SCHEDULED_FOR to dose.scheduledFor
-                                    )
-                                )
-                            )
-                        }
+                                .padding(vertical = 2.dp)
+                        )
                     }
                 }
             }
         }
     }
 
-    companion object {
-        val PARAM_SCHEDULE_ID = ActionParameters.Key<Long>("schedule_id")
-        val PARAM_SCHEDULED_FOR = ActionParameters.Key<Long>("scheduled_for")
-        val PARAM_TIME_BLOCK = ActionParameters.Key<String>("time_block")
-    }
-}
-
-class TakeDoseWidgetAction : ActionCallback {
-    override suspend fun onAction(
-        context: Context,
-        glanceId: GlanceId,
-        parameters: ActionParameters
+    @Composable
+    private fun MedGroupRow(
+        group: WidgetMedGroupRow,
+        modifier: GlanceModifier
     ) {
-        val scheduleId = parameters[MedsWidget.PARAM_SCHEDULE_ID] ?: return
-        val scheduledFor = parameters[MedsWidget.PARAM_SCHEDULED_FOR] ?: return
-        val app = context.applicationContext as RegimenApplication
-        app.container.repository.markScheduledDoseTaken(
-            scheduleId = scheduleId,
-            scheduledFor = scheduledFor
-        )
-        RegimenWidgetUpdater.refreshAll(context)
+        Row(
+            modifier = modifier
+                .background(GlanceTheme.colors.surfaceVariant)
+                .cornerRadius(12.dp)
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                modifier = GlanceModifier
+                    .defaultWeight()
+                    .clickable(actionStartActivity<MainActivity>())
+            ) {
+                Text(
+                    text = "${group.timeBlock.displayName} (${group.pendingCount})",
+                    maxLines = 1,
+                    style = TextStyle(
+                        color = GlanceTheme.colors.onSurface,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                )
+                val timeLabel = MedFormatters.formatMinutesOfDay(group.dueMinutes)
+                val subtitle = if (group.isOverdue) {
+                    "Overdue • $timeLabel • ${group.medNamesSummary}"
+                } else {
+                    "Due $timeLabel • ${group.medNamesSummary}"
+                }
+                Text(
+                    text = subtitle,
+                    maxLines = 1,
+                    style = TextStyle(
+                        color = if (group.isOverdue) {
+                            GlanceTheme.colors.tertiary
+                        } else {
+                            GlanceTheme.colors.onSurfaceVariant
+                        },
+                        fontSize = 11.sp
+                    )
+                )
+            }
+
+            Spacer(GlanceModifier.width(6.dp))
+
+            Button(
+                text = if (group.pendingCount > 1) "Take All" else "Take",
+                onClick = actionRunCallback<TakeAllBlockWidgetAction>(
+                    actionParametersOf(
+                        PARAM_TIME_BLOCK to group.timeBlock.name
+                    )
+                )
+            )
+        }
+    }
+
+    companion object {
+        val PARAM_TIME_BLOCK = ActionParameters.Key<String>("time_block")
     }
 }
 
@@ -319,12 +321,21 @@ class TakeAllBlockWidgetAction : ActionCallback {
 
         val zone = ZoneId.systemDefault()
         val today = LocalDate.now(zone)
+        val dayStart = today.atStartOfDay(zone).toInstant().toEpochMilli()
+        val dayEnd = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
 
         val targets = withContext(Dispatchers.IO) {
+            val resolvedIdsToday = db.medLogDao().getAll()
+                .filter { it.scheduleId != null && it.scheduledFor >= dayStart && it.scheduledFor < dayEnd }
+                .mapNotNull { it.scheduleId }
+                .toSet()
+
+            // Never mark explicitly SKIPPED doses as TAKEN via widget Take All.
             db.medScheduleDao().getActiveSchedules()
                 .filter {
                     it.timeBlock == block &&
-                        DaysOfWeekMask.contains(it.daysOfWeekMask, today.dayOfWeek)
+                        DaysOfWeekMask.contains(it.daysOfWeekMask, today.dayOfWeek) &&
+                        it.id !in resolvedIdsToday
                 }
                 .map { schedule ->
                     val scheduledFor = AlarmTimeCalculator.scheduledForDateMillis(

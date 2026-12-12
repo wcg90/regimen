@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import com.regimen.app.data.model.HabitFrequencyType
 import com.regimen.app.data.model.HealthConnectMetric
 import com.regimen.app.domain.HeatmapCell
+import com.regimen.app.ui.meds.MedFormatters
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -73,6 +74,9 @@ fun HabitDetailSheet(
                 }
                 val subtitle = buildString {
                     append(frequencyLabel)
+                    habit.reminderTimeMinutes?.let {
+                        append(" • ${MedFormatters.formatMinutesOfDay(it)}")
+                    }
                     if (habit.healthConnectMetric != HealthConnectMetric.NONE) {
                         append(" • Health Connect: ${habit.healthConnectMetric.displayName}")
                     }

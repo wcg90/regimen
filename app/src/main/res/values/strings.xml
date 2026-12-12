@@ -1,7 +1,9 @@
 <resources>
     <string name="app_name">Regimen</string>
-    <string name="meds_widget_label">Regimen — Today\'s Meds</string>
-    <string name="meds_widget_description">View upcoming scheduled doses and check off medications from your home screen.</string>
+    <string name="next_up_widget_label">Regimen — Next Up</string>
+    <string name="next_up_widget_description">Shows your overdue or next-due med group and habits (2×1 compact or 3×1 scrollable) with 1-tap check-off.</string>
+    <string name="meds_widget_label">Regimen — Med Groups</string>
+    <string name="meds_widget_description">Mark scheduled medication time blocks (Morning, Evening, Bedtime) as taken from your home screen.</string>
     <string name="habits_widget_label">Regimen — Today\'s Habits</string>
     <string name="habits_widget_description">Track and toggle your daily habits directly from your home screen.</string>
 </resources>

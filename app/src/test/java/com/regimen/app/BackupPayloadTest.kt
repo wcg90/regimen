@@ -89,7 +89,8 @@ class BackupPayloadTest {
                     healthConnectMetric = HealthConnectMetric.WALK_SESSION,
                     sortOrder = 0,
                     isArchived = false,
-                    createdAt = 1_796_000_000_000L
+                    createdAt = 1_796_000_000_000L,
+                    reminderTimeMinutes = 1020
                 )
             ),
             habitLogs = listOf(
@@ -138,6 +139,40 @@ class BackupPayloadTest {
         assertEquals(1, parsed.medications.size)
         assertTrue(parsed.habits.isEmpty())
         assertTrue(parsed.habitLogs.isEmpty())
+    }
+
+    @Test
+    fun fromJsonSupportsSchemaVersion2BackupsWithoutHabitReminderTime() {
+        val v2Json = """
+            {
+              "schemaVersion": 2,
+              "exportedAt": 1797000000000,
+              "medications": [],
+              "schedules": [],
+              "logs": [],
+              "habits": [
+                {
+                  "id": 1,
+                  "name": "Stretch",
+                  "type": "YES_NO",
+                  "targetValue": null,
+                  "unit": null,
+                  "frequencyType": "WEEKDAYS",
+                  "frequencyTarget": 1,
+                  "healthConnectMetric": "NONE",
+                  "sortOrder": 0,
+                  "isArchived": false,
+                  "createdAt": 1796000000000
+                }
+              ],
+              "habitLogs": []
+            }
+        """.trimIndent()
+
+        val parsed = BackupPayload.fromJson(v2Json)
+        assertEquals(2, parsed.schemaVersion)
+        assertEquals(1, parsed.habits.size)
+        assertEquals(null, parsed.habits.single().reminderTimeMinutes)
     }
 
     @Test(expected = IllegalArgumentException::class)

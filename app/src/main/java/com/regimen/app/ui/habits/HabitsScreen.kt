@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material3.AlertDialog
@@ -68,6 +69,7 @@ import com.regimen.app.ui.meds.MedFormatters
 fun HabitsScreen(
     viewModel: HabitsViewModel,
     onRequestHealthConnectPermissions: () -> Unit,
+    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -120,6 +122,9 @@ fun HabitsScreen(
                         Icon(Icons.Rounded.Add, contentDescription = null)
                         Spacer(Modifier.width(4.dp))
                         Text("Add")
+                    }
+                    IconButton(onClick = onOpenSettings) {
+                        Icon(Icons.Rounded.Settings, contentDescription = "Settings")
                     }
                 }
             )
@@ -416,11 +421,18 @@ private fun HabitCard(
                         text = habit.name,
                         style = MaterialTheme.typography.titleMedium
                     )
-                    val freqText = when (habit.frequencyType) {
-                        HabitFrequencyType.DAILY -> "Daily"
-                        HabitFrequencyType.WEEKDAYS -> "Weekdays"
-                        HabitFrequencyType.X_PER_WEEK ->
-                            "${stats.weekCompletedCount}/${stats.weekTargetCount} this week"
+                    val freqText = buildString {
+                        append(
+                            when (habit.frequencyType) {
+                                HabitFrequencyType.DAILY -> "Daily"
+                                HabitFrequencyType.WEEKDAYS -> "Weekdays"
+                                HabitFrequencyType.X_PER_WEEK ->
+                                    "${stats.weekCompletedCount}/${stats.weekTargetCount} this week"
+                            }
+                        )
+                        habit.reminderTimeMinutes?.let {
+                            append(" • ${MedFormatters.formatMinutesOfDay(it)}")
+                        }
                     }
                     Text(
                         text = freqText,
