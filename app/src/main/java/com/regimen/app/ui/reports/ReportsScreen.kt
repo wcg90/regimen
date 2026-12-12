@@ -14,28 +14,39 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Assessment
 import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,8 +57,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.regimen.app.backup.AutoBackupSettings
+import com.regimen.app.backup.BackupManager
+import com.regimen.app.ui.meds.MedFormatters
 import com.regimen.app.ui.theme.ThemeMode
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -61,6 +79,7 @@ fun ReportsScreen(
     val context = LocalContext.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var pendingRestoreUri by remember { mutableStateOf<Uri?>(null) }
+    var showAutoBackupTimePicker by remember { mutableStateOf(false) }
 
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
@@ -75,6 +94,22 @@ fun ReportsScreen(
     ) { uri ->
         if (uri != null) {
             pendingRestoreUri = uri
+        }
+    }
+
+    val createAutoBackupFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.selectAutoBackupFile(context, uri)
+        }
+    }
+
+    val openAutoBackupFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.selectAutoBackupFile(context, uri)
         }
     }
 
@@ -135,6 +170,31 @@ fun ReportsScreen(
                 }
             }
 
+            item(key = "auto_daily_backup") {
+                AutoDailyBackupCard(
+                    settings = state.autoBackupSettings,
+                    isRunning = state.isAutoBackupRunning,
+                    onToggleEnabled = { enabled ->
+                        if (enabled && state.autoBackupSettings.autoBackupUri.isNullOrBlank()) {
+                            viewModel.setAutoBackupEnabled(true)
+                            createAutoBackupFileLauncher.launch(BackupManager.DEFAULT_AUTO_BACKUP_FILENAME)
+                        } else {
+                            viewModel.setAutoBackupEnabled(enabled)
+                        }
+                    },
+                    onCreateTargetFile = {
+                        createAutoBackupFileLauncher.launch(BackupManager.DEFAULT_AUTO_BACKUP_FILENAME)
+                    },
+                    onPickExistingFile = {
+                        openAutoBackupFileLauncher.launch(
+                            arrayOf("application/json", "text/plain", "*/*")
+                        )
+                    },
+                    onPickTime = { showAutoBackupTimePicker = true },
+                    onBackUpNow = { viewModel.runAutoBackupNow(context) }
+                )
+            }
+
             item(key = "backup_restore") {
                 OutlinedCard(modifier = Modifier.fillMaxWidth()) {
                     Column(
@@ -142,11 +202,11 @@ fun ReportsScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            text = "Backup & Restore (JSON)",
+                            text = "Manual Backup & Restore (JSON)",
                             style = MaterialTheme.typography.titleMedium
                         )
                         Text(
-                            text = "Export or restore all medications, schedules, and dose logs via Android Storage Access Framework (Google Drive or local files, no OAuth needed).",
+                            text = "Export a one-time snapshot or restore all medications, schedules, and dose logs via Android Storage Access Framework.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -273,6 +333,34 @@ fun ReportsScreen(
         }
     }
 
+    if (showAutoBackupTimePicker) {
+        val pickerState = rememberTimePickerState(
+            initialHour = state.autoBackupSettings.autoBackupHour,
+            initialMinute = state.autoBackupSettings.autoBackupMinute,
+            is24Hour = false
+        )
+        AlertDialog(
+            onDismissRequest = { showAutoBackupTimePicker = false },
+            title = { Text("Daily Auto-Backup Time") },
+            text = { TimePicker(state = pickerState) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.setAutoBackupTime(pickerState.hour, pickerState.minute)
+                        showAutoBackupTimePicker = false
+                    }
+                ) {
+                    Text("Set Time")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAutoBackupTimePicker = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
     pendingRestoreUri?.let { uri ->
         AlertDialog(
             onDismissRequest = { pendingRestoreUri = null },
@@ -298,6 +386,170 @@ fun ReportsScreen(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun AutoDailyBackupCard(
+    settings: AutoBackupSettings,
+    isRunning: Boolean,
+    onToggleEnabled: (Boolean) -> Unit,
+    onCreateTargetFile: () -> Unit,
+    onPickExistingFile: () -> Unit,
+    onPickTime: () -> Unit,
+    onBackUpNow: () -> Unit
+) {
+    val hasFile = !settings.autoBackupUri.isNullOrBlank()
+    val scheduledMinutes = settings.autoBackupHour * 60 + settings.autoBackupMinute
+
+    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Automatic Daily Backup",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Text(
+                        text = "Overwrites your selected Google Drive or local SAF file daily when connected.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = settings.autoBackupEnabled,
+                    onCheckedChange = onToggleEnabled
+                )
+            }
+
+            if (isRunning) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+
+            HorizontalDivider()
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "Backup Destination File",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = settings.autoBackupDisplayName
+                        ?: if (hasFile) "Selected SAF file" else "No Drive/local file selected",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = if (hasFile) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilledTonalButton(
+                    onClick = onCreateTargetFile,
+                    enabled = !isRunning,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Rounded.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Create File")
+                }
+                OutlinedButton(
+                    onClick = onPickExistingFile,
+                    enabled = !isRunning,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Pick Existing")
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedButton(
+                    onClick = onPickTime,
+                    enabled = !isRunning,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Rounded.Schedule, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Daily: ${MedFormatters.formatMinutesOfDay(scheduledMinutes)}")
+                }
+                Button(
+                    onClick = onBackUpNow,
+                    enabled = hasFile && !isRunning,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Back Up Now")
+                }
+            }
+
+            settings.lastAutoBackupError?.let { error ->
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.WarningAmber,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                        Text(
+                            text = error,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                    }
+                }
+            }
+
+            settings.lastAutoBackupAt?.let { timestamp ->
+                val formatted = remember(timestamp) {
+                    val formatter = DateTimeFormatter.ofPattern("MMM d, yyyy 'at' h:mm a", Locale.getDefault())
+                    Instant.ofEpochMilli(timestamp)
+                        .atZone(ZoneId.systemDefault())
+                        .format(formatter)
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CloudDone,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = "Last auto-backup: $formatted",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
     }
 }
 

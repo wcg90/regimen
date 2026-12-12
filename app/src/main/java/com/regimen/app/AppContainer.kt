@@ -2,7 +2,9 @@ package com.regimen.app
 
 import android.content.Context
 import com.regimen.app.alarms.AlarmScheduler
+import com.regimen.app.backup.AutoBackupPreferences
 import com.regimen.app.backup.BackupManager
+import com.regimen.app.backup.DailyAutoBackupScheduler
 import com.regimen.app.data.RegimenDatabase
 import com.regimen.app.data.RegimenRepository
 import com.regimen.app.ui.theme.ThemePreferences
@@ -29,6 +31,18 @@ class AppContainer(context: Context) {
         BackupManager(
             database = database,
             alarmScheduler = alarmScheduler
+        )
+    }
+
+    val autoBackupPreferences: AutoBackupPreferences by lazy {
+        AutoBackupPreferences(appContext)
+    }
+
+    val dailyAutoBackupScheduler: DailyAutoBackupScheduler by lazy {
+        DailyAutoBackupScheduler(
+            context = appContext,
+            preferences = autoBackupPreferences,
+            backupManager = backupManager
         )
     }
 

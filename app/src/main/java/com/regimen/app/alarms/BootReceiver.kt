@@ -19,6 +19,7 @@ class BootReceiver : BroadcastReceiver() {
                 Intent.ACTION_MY_PACKAGE_REPLACED,
                 Intent.ACTION_TIME_CHANGED,
                 Intent.ACTION_TIMEZONE_CHANGED,
+                Intent.ACTION_DATE_CHANGED,
                 AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED
             )
         ) {
@@ -32,6 +33,9 @@ class BootReceiver : BroadcastReceiver() {
             try {
                 NotificationHelper.ensureChannel(context)
                 app.container.alarmScheduler.rescheduleAllActiveAlarms(app.container.database)
+                if (action != AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED) {
+                    app.container.dailyAutoBackupScheduler.syncSchedule()
+                }
             } finally {
                 pendingResult.finish()
             }

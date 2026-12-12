@@ -7,7 +7,11 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.regimen.app.AppContainer
 import com.regimen.app.alarms.AlarmScheduler
+import com.regimen.app.backup.AutoBackupPreferences
+import com.regimen.app.backup.AutoBackupSettings
 import com.regimen.app.backup.BackupManager
+import com.regimen.app.backup.DailyAutoBackupPolicy
+import com.regimen.app.backup.DailyAutoBackupScheduler
 import com.regimen.app.data.RegimenRepository
 import com.regimen.app.ui.theme.ThemeMode
 import com.regimen.app.ui.theme.ThemePreferences
@@ -25,38 +29,54 @@ data class ReportsUiState(
     val logCount: Int = 0,
     val canScheduleExactAlarms: Boolean = true,
     val themeSettings: ThemeSettings = ThemeSettings(),
+    val autoBackupSettings: AutoBackupSettings = AutoBackupSettings(),
     val isBusy: Boolean = false,
+    val isAutoBackupRunning: Boolean = false,
     val statusMessage: String? = null
 )
 
 class ReportsViewModel(
     private val repository: RegimenRepository,
     private val backupManager: BackupManager,
+    private val autoBackupPreferences: AutoBackupPreferences,
+    private val dailyAutoBackupScheduler: DailyAutoBackupScheduler,
     private val alarmScheduler: AlarmScheduler,
     private val themePreferences: ThemePreferences
 ) : ViewModel() {
 
     private val exactAlarmState = MutableStateFlow(alarmScheduler.canScheduleExactAlarms())
     private val busyState = MutableStateFlow(false)
+    private val autoBackupRunningState = MutableStateFlow(false)
     private val statusState = MutableStateFlow<String?>(null)
+
+    private val flagsFlow = combine(
+        exactAlarmState,
+        busyState,
+        autoBackupRunningState,
+        statusState
+    ) { exact, busy, autoRunning, status ->
+        Quad(exact, busy, autoRunning, status)
+    }
 
     val uiState: StateFlow<ReportsUiState> = combine(
         repository.observeAllMedications(),
         repository.observeAllSchedules(),
         repository.observeTotalLogCount(),
-        themePreferences.settings,
-        combine(exactAlarmState, busyState, statusState) { exact, busy, status ->
-            Triple(exact, busy, status)
-        }
-    ) { meds, schedules, logCount, theme, flags ->
+        combine(themePreferences.settings, autoBackupPreferences.settingsFlow) { theme, autoBackup ->
+            theme to autoBackup
+        },
+        flagsFlow
+    ) { meds, schedules, logCount, settingsPair, flags ->
         ReportsUiState(
             medicationCount = meds.size,
             scheduleCount = schedules.size,
             logCount = logCount,
             canScheduleExactAlarms = flags.first,
-            themeSettings = theme,
+            themeSettings = settingsPair.first,
+            autoBackupSettings = settingsPair.second,
             isBusy = flags.second,
-            statusMessage = flags.third
+            isAutoBackupRunning = flags.third,
+            statusMessage = flags.fourth
         )
     }.stateIn(
         scope = viewModelScope,
@@ -105,6 +125,75 @@ class ReportsViewModel(
         }
     }
 
+    fun selectAutoBackupFile(context: Context, uri: Uri) {
+        viewModelScope.launch {
+            val persisted = backupManager.persistSafUriPermission(context, uri)
+            if (!persisted) {
+                autoBackupPreferences.recordError(DailyAutoBackupPolicy.ACCESS_EXPIRED_ERROR)
+                return@launch
+            }
+            val displayName = backupManager.resolveDisplayName(context, uri)
+            autoBackupPreferences.setTargetFile(uri.toString(), displayName)
+            dailyAutoBackupScheduler.syncSchedule()
+        }
+    }
+
+    fun setAutoBackupEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            autoBackupPreferences.setEnabled(enabled)
+            dailyAutoBackupScheduler.syncSchedule()
+        }
+    }
+
+    fun setAutoBackupTime(hour: Int, minute: Int) {
+        viewModelScope.launch {
+            autoBackupPreferences.setScheduleTime(hour, minute)
+            dailyAutoBackupScheduler.syncSchedule()
+        }
+    }
+
+    fun runAutoBackupNow(context: Context) {
+        viewModelScope.launch {
+            val settings = autoBackupPreferences.getSettings()
+            val uriString = settings.autoBackupUri ?: return@launch
+
+            autoBackupRunningState.value = true
+            if (!backupManager.hasPersistedWritePermission(context, uriString)) {
+                autoBackupPreferences.recordError(DailyAutoBackupPolicy.ACCESS_EXPIRED_ERROR)
+                dailyAutoBackupScheduler.cancel()
+                autoBackupRunningState.value = false
+                return@launch
+            }
+
+            val result = backupManager.exportToUri(context, Uri.parse(uriString))
+            result.fold(
+                onSuccess = {
+                    autoBackupPreferences.recordSuccess(System.currentTimeMillis())
+                    if (settings.autoBackupEnabled) {
+                        dailyAutoBackupScheduler.syncSchedule(forceNextDay = true)
+                    }
+                },
+                onFailure = { error ->
+                    val decision = DailyAutoBackupPolicy.onFailure(
+                        throwable = error,
+                        runAttemptCount = DailyAutoBackupPolicy.MAX_RETRY_ATTEMPTS
+                    )
+                    if (!decision.shouldScheduleTomorrow) {
+                        autoBackupPreferences.recordError(
+                            decision.errorToRecord ?: DailyAutoBackupPolicy.ACCESS_EXPIRED_ERROR
+                        )
+                        dailyAutoBackupScheduler.cancel()
+                    } else {
+                        autoBackupPreferences.recordError(
+                            decision.errorToRecord ?: "Auto-backup failed: ${error.message ?: "Unknown error"}"
+                        )
+                    }
+                }
+            )
+            autoBackupRunningState.value = false
+        }
+    }
+
     fun setThemeMode(mode: ThemeMode) {
         themePreferences.setThemeMode(mode)
     }
@@ -112,6 +201,13 @@ class ReportsViewModel(
     fun setDynamicColor(enabled: Boolean) {
         themePreferences.setDynamicColor(enabled)
     }
+
+    private data class Quad<A, B, C, D>(
+        val first: A,
+        val second: B,
+        val third: C,
+        val fourth: D
+    )
 
     companion object {
         fun factory(container: AppContainer): ViewModelProvider.Factory =
@@ -121,6 +217,8 @@ class ReportsViewModel(
                     return ReportsViewModel(
                         repository = container.repository,
                         backupManager = container.backupManager,
+                        autoBackupPreferences = container.autoBackupPreferences,
+                        dailyAutoBackupScheduler = container.dailyAutoBackupScheduler,
                         alarmScheduler = container.alarmScheduler,
                         themePreferences = container.themePreferences
                     ) as T
