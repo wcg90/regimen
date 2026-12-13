@@ -24,6 +24,8 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.Medication
 import androidx.compose.material.icons.rounded.MoreVert
@@ -61,6 +63,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -93,6 +96,7 @@ fun MedsScreen(
     var refillTarget by remember { mutableStateOf<Medication?>(null) }
     var showDateCalendarSheet by remember { mutableStateOf(false) }
     var detailMedId by remember { mutableStateOf<Long?>(null) }
+    var prnExpanded by rememberSaveable { mutableStateOf(false) }
 
     val detailMed = detailMedId?.let { id ->
         state.allMedications.firstOrNull { it.medication.id == id }
@@ -252,63 +256,112 @@ fun MedsScreen(
 
             if (state.prnMedications.isNotEmpty() || state.todayPrnLogs.isNotEmpty()) {
                 item(key = "prn_header") {
-                    Row(
+                    val prnCount = state.prnMedications.size
+                    val lowSupplyCount = state.prnMedications.count { it.isLowSupply() }
+                    val prnSubtitle = buildString {
+                        if (prnCount > 0) {
+                            append(if (prnCount == 1) "1 medication" else "$prnCount medications")
+                        } else {
+                            append("Logged doses")
+                        }
+                        if (lowSupplyCount > 0) {
+                            append(" • $lowSupplyCount low supply")
+                        }
+                        if (state.todayPrnLogs.isNotEmpty()) {
+                            append(" • ${state.todayPrnLogs.size} logged")
+                        }
+                    }
+
+                    OutlinedCard(
+                        onClick = { if (prnCount > 0) prnExpanded = !prnExpanded },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(top = 6.dp)
                     ) {
-                        Column {
-                            Text(
-                                text = "As Needed (PRN)",
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            Text(
-                                text = "Log PRN doses with exact timestamp & quantity",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        if (state.prnMedications.isNotEmpty()) {
-                            FilledTonalButton(
-                                onClick = {
-                                    preselectedPrnId = null
-                                    prnDialogDate = state.selectedDate
-                                    showPrnDialog = true
-                                }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "As Needed (PRN)",
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                Text(
+                                    text = prnSubtitle,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (lowSupplyCount > 0) {
+                                        MaterialTheme.colorScheme.tertiary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Icon(Icons.Rounded.Add, contentDescription = null)
-                                Spacer(Modifier.width(4.dp))
-                                Text("Log")
+                                if (state.prnMedications.isNotEmpty()) {
+                                    FilledTonalButton(
+                                        onClick = {
+                                            preselectedPrnId = null
+                                            prnDialogDate = state.selectedDate
+                                            showPrnDialog = true
+                                        }
+                                    ) {
+                                        Icon(Icons.Rounded.Add, contentDescription = null)
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Log")
+                                    }
+                                }
+                                if (prnCount > 0) {
+                                    Icon(
+                                        imageVector = if (prnExpanded) {
+                                            Icons.Rounded.ExpandLess
+                                        } else {
+                                            Icons.Rounded.ExpandMore
+                                        },
+                                        contentDescription = if (prnExpanded) {
+                                            "Collapse PRN medications"
+                                        } else {
+                                            "Expand PRN medications"
+                                        },
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
                     }
                 }
 
-                items(
-                    items = state.prnMedications,
-                    key = { "prn_med_${it.id}" }
-                ) { med ->
-                    PrnMedicationCard(
-                        medication = med,
-                        onLog = {
-                            preselectedPrnId = med.id
-                            prnDialogDate = state.selectedDate
-                            showPrnDialog = true
-                        },
-                        onRefill = { refillTarget = med },
-                        onOpenCalendar = { detailMedId = med.id },
-                        onEdit = {
-                            val match = state.allMedications.firstOrNull {
-                                it.medication.id == med.id
+                if (prnExpanded) {
+                    items(
+                        items = state.prnMedications,
+                        key = { "prn_med_${it.id}" }
+                    ) { med ->
+                        PrnMedicationCard(
+                            medication = med,
+                            onLog = {
+                                preselectedPrnId = med.id
+                                prnDialogDate = state.selectedDate
+                                showPrnDialog = true
+                            },
+                            onRefill = { refillTarget = med },
+                            onOpenCalendar = { detailMedId = med.id },
+                            onEdit = {
+                                val match = state.allMedications.firstOrNull {
+                                    it.medication.id == med.id
+                                }
+                                if (match != null) {
+                                    editingTarget = match
+                                    showEditor = true
+                                }
                             }
-                            if (match != null) {
-                                editingTarget = match
-                                showEditor = true
-                            }
-                        }
-                    )
+                        )
+                    }
                 }
 
                 if (state.todayPrnLogs.isNotEmpty()) {
