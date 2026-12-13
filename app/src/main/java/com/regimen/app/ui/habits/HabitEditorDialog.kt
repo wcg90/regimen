@@ -1,26 +1,30 @@
 package com.regimen.app.ui.habits
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Clear
-import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -34,15 +38,17 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.regimen.app.alarms.ReminderSettings
 import com.regimen.app.data.entity.Habit
+import com.regimen.app.data.model.HabitComparisonMode
 import com.regimen.app.data.model.HabitFrequencyType
 import com.regimen.app.data.model.HabitType
 import com.regimen.app.data.model.HealthConnectMetric
+import com.regimen.app.data.model.NutritionSubtype
+import com.regimen.app.data.model.WorkoutSubtype
 import com.regimen.app.ui.meds.KeepStyleTimeSelector
 import com.regimen.app.ui.meds.MedFormatters
 
@@ -57,12 +63,26 @@ fun HabitEditorDialog(
     val isEditing = initialHabit != null
     var name by remember { mutableStateOf(initialHabit?.name.orEmpty()) }
     var type by remember { mutableStateOf(initialHabit?.type ?: HabitType.YES_NO) }
+    var comparisonMode by remember {
+        mutableStateOf(initialHabit?.comparisonMode ?: HabitComparisonMode.AT_LEAST)
+    }
     var targetText by remember {
         mutableStateOf(
             initialHabit?.targetValue?.let { MedFormatters.formatQuantity(it) } ?: "8000"
         )
     }
     var unit by remember { mutableStateOf(initialHabit?.unit.orEmpty()) }
+    var lastAutoUnit by remember {
+        mutableStateOf<String?>(initialHabit?.healthConnectMetric?.defaultUnitForNumeric(initialHabit.healthConnectSubtype))
+    }
+    var lastAutoTarget by remember {
+        mutableStateOf<String?>(
+            initialHabit?.healthConnectMetric?.takeIf { it != HealthConnectMetric.NONE }
+                ?.defaultTargetForNumeric(initialHabit.healthConnectSubtype)
+                ?.let { MedFormatters.formatQuantity(it) }
+                ?: "8000"
+        )
+    }
     var frequencyType by remember {
         mutableStateOf(initialHabit?.frequencyType ?: HabitFrequencyType.DAILY)
     }
@@ -72,9 +92,35 @@ fun HabitEditorDialog(
     var healthConnectMetric by remember {
         mutableStateOf(initialHabit?.healthConnectMetric ?: HealthConnectMetric.NONE)
     }
+    var healthConnectSubtype by remember {
+        mutableStateOf(initialHabit?.healthConnectSubtype)
+    }
+    var showMetricMenu by remember { mutableStateOf(false) }
+    var showSubtypeMenu by remember { mutableStateOf(false) }
     var reminderTimeMinutes by remember { mutableStateOf(initialHabit?.reminderTimeMinutes) }
     var showTimePicker by remember { mutableStateOf(false) }
     var nameError by remember { mutableStateOf(false) }
+
+    val availableMetrics = remember(initialHabit?.healthConnectMetric) {
+        HealthConnectMetric.entries.filter { metric ->
+            metric != HealthConnectMetric.WALK_SESSION ||
+                initialHabit?.healthConnectMetric == HealthConnectMetric.WALK_SESSION
+        }
+    }
+
+    fun applyAutoDefaults(metric: HealthConnectMetric, subtype: String?) {
+        if (metric == HealthConnectMetric.NONE) return
+        val newUnit = metric.defaultUnitForNumeric(subtype)
+        val newTarget = MedFormatters.formatQuantity(metric.defaultTargetForNumeric(subtype))
+        if (newUnit != null && (unit.isBlank() || unit == lastAutoUnit)) {
+            unit = newUnit
+        }
+        if (targetText.isBlank() || targetText == lastAutoTarget || targetText == "8000") {
+            targetText = newTarget
+        }
+        lastAutoUnit = newUnit
+        lastAutoTarget = newTarget
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -93,7 +139,7 @@ fun HabitEditorDialog(
                         if (nameError && it.isNotBlank()) nameError = false
                     },
                     label = { Text("Habit name") },
-                    placeholder = { Text("e.g., 8,000 steps or Weigh in") },
+                    placeholder = { Text("e.g., Meditate 10 min or 8,000 steps") },
                     isError = nameError,
                     supportingText = if (nameError) {
                         { Text("Name is required") }
@@ -111,13 +157,33 @@ fun HabitEditorDialog(
                     HabitType.entries.forEach { option ->
                         FilterChip(
                             selected = type == option,
-                            onClick = { type = option },
+                            onClick = {
+                                type = option
+                                if (option == HabitType.NUMERIC) {
+                                    applyAutoDefaults(healthConnectMetric, healthConnectSubtype)
+                                }
+                            },
                             label = { Text(option.displayName) }
                         )
                     }
                 }
 
                 if (type == HabitType.NUMERIC) {
+                    Text(
+                        text = "Goal rule",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        HabitComparisonMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = comparisonMode == mode,
+                                onClick = { comparisonMode = mode },
+                                label = { Text(mode.displayName) }
+                            )
+                        }
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -134,7 +200,7 @@ fun HabitEditorDialog(
                             value = unit,
                             onValueChange = { unit = it },
                             label = { Text("Unit") },
-                            placeholder = { Text("steps, oz, min") },
+                            placeholder = { Text("min, hrs, oz, kcal") },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
@@ -185,38 +251,126 @@ fun HabitEditorDialog(
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    HealthConnectMetric.entries.forEach { metric ->
-                        FilterChip(
-                            selected = healthConnectMetric == metric,
-                            onClick = {
-                                healthConnectMetric = metric
-                                if (type == HabitType.NUMERIC) {
-                                    when (metric) {
-                                        HealthConnectMetric.STEPS -> {
-                                            if (unit.isBlank()) unit = "steps"
-                                            if (targetText.isBlank()) targetText = "8000"
-                                        }
-                                        HealthConnectMetric.WEIGHT -> {
-                                            if (unit.isBlank()) unit = "lb"
-                                        }
-                                        HealthConnectMetric.WALK_SESSION -> {
-                                            if (unit.isBlank()) unit = "min"
-                                            if (targetText == "8000") targetText = "30"
-                                        }
-                                        HealthConnectMetric.BLOOD_PRESSURE -> {
-                                            if (unit.isBlank()) unit = "readings"
-                                            if (targetText.isBlank() || targetText == "8000") targetText = "1"
-                                        }
-                                        HealthConnectMetric.NONE -> Unit
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { showMetricMenu = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Rounded.FavoriteBorder, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = healthConnectMetric.displayName,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(Icons.Rounded.ArrowDropDown, contentDescription = null)
+                    }
+                    DropdownMenu(
+                        expanded = showMetricMenu,
+                        onDismissRequest = { showMetricMenu = false },
+                        modifier = Modifier.heightIn(max = 320.dp)
+                    ) {
+                        availableMetrics.forEach { metric ->
+                            DropdownMenuItem(
+                                text = { Text(metric.displayName) },
+                                trailingIcon = if (healthConnectMetric == metric) {
+                                    { Icon(Icons.Rounded.Check, contentDescription = null) }
+                                } else null,
+                                onClick = {
+                                    showMetricMenu = false
+                                    healthConnectMetric = metric
+                                    val nextSubtype = when (metric) {
+                                        HealthConnectMetric.WORKOUT ->
+                                            WorkoutSubtype.fromRaw(healthConnectSubtype).name
+                                        HealthConnectMetric.NUTRITION ->
+                                            NutritionSubtype.fromRaw(healthConnectSubtype).name
+                                        else -> null
+                                    }
+                                    healthConnectSubtype = nextSubtype
+                                    if (type == HabitType.NUMERIC) {
+                                        applyAutoDefaults(metric, nextSubtype)
                                     }
                                 }
-                            },
-                            label = { Text(metric.displayName) }
-                        )
+                            )
+                        }
+                    }
+                }
+
+                if (healthConnectMetric == HealthConnectMetric.WORKOUT) {
+                    val selectedWorkout = WorkoutSubtype.fromRaw(healthConnectSubtype)
+                    Text(
+                        text = "Workout type",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = { showSubtypeMenu = true },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = selectedWorkout.displayName,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Icon(Icons.Rounded.ArrowDropDown, contentDescription = null)
+                        }
+                        DropdownMenu(
+                            expanded = showSubtypeMenu,
+                            onDismissRequest = { showSubtypeMenu = false },
+                            modifier = Modifier.heightIn(max = 300.dp)
+                        ) {
+                            WorkoutSubtype.entries.forEach { subtype ->
+                                DropdownMenuItem(
+                                    text = { Text(subtype.displayName) },
+                                    trailingIcon = if (selectedWorkout == subtype) {
+                                        { Icon(Icons.Rounded.Check, contentDescription = null) }
+                                    } else null,
+                                    onClick = {
+                                        showSubtypeMenu = false
+                                        healthConnectSubtype = subtype.name
+                                    }
+                                )
+                            }
+                        }
+                    }
+                } else if (healthConnectMetric == HealthConnectMetric.NUTRITION) {
+                    val selectedNutrition = NutritionSubtype.fromRaw(healthConnectSubtype)
+                    Text(
+                        text = "Nutrition metric",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = { showSubtypeMenu = true },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = selectedNutrition.displayName,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Icon(Icons.Rounded.ArrowDropDown, contentDescription = null)
+                        }
+                        DropdownMenu(
+                            expanded = showSubtypeMenu,
+                            onDismissRequest = { showSubtypeMenu = false },
+                            modifier = Modifier.heightIn(max = 300.dp)
+                        ) {
+                            NutritionSubtype.entries.forEach { subtype ->
+                                DropdownMenuItem(
+                                    text = { Text(subtype.displayName) },
+                                    trailingIcon = if (selectedNutrition == subtype) {
+                                        { Icon(Icons.Rounded.Check, contentDescription = null) }
+                                    } else null,
+                                    onClick = {
+                                        showSubtypeMenu = false
+                                        healthConnectSubtype = subtype.name
+                                        if (type == HabitType.NUMERIC) {
+                                            applyAutoDefaults(healthConnectMetric, subtype.name)
+                                        }
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -269,7 +423,19 @@ fun HabitEditorDialog(
                         sortOrder = initialHabit?.sortOrder ?: 0,
                         isArchived = initialHabit?.isArchived ?: false,
                         createdAt = initialHabit?.createdAt ?: System.currentTimeMillis(),
-                        reminderTimeMinutes = reminderTimeMinutes
+                        reminderTimeMinutes = reminderTimeMinutes,
+                        healthConnectSubtype = when (healthConnectMetric) {
+                            HealthConnectMetric.WORKOUT ->
+                                WorkoutSubtype.fromRaw(healthConnectSubtype).name
+                            HealthConnectMetric.NUTRITION ->
+                                NutritionSubtype.fromRaw(healthConnectSubtype).name
+                            else -> null
+                        },
+                        comparisonMode = if (type == HabitType.NUMERIC) {
+                            comparisonMode
+                        } else {
+                            HabitComparisonMode.AT_LEAST
+                        }
                     )
                     onSave(habit)
                 }

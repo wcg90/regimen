@@ -2,9 +2,12 @@ package com.regimen.app.healthconnect
 
 import com.regimen.app.data.entity.Habit
 import com.regimen.app.data.entity.HabitLog
+import com.regimen.app.data.model.HabitComparisonMode
 import com.regimen.app.data.model.HabitLogSource
 import com.regimen.app.data.model.HabitType
 import com.regimen.app.data.model.HealthConnectMetric
+import com.regimen.app.data.model.NutritionSubtype
+import com.regimen.app.data.model.WorkoutSubtype
 import java.time.LocalDate
 import kotlin.math.roundToInt
 
@@ -29,6 +32,44 @@ data class HcBloodPressureSample(
     val timeMillis: Long
 )
 
+data class ExerciseSessionSample(
+    val subtypes: Set<WorkoutSubtype>,
+    val durationMinutes: Double,
+    val startMillis: Long? = null,
+    val endMillis: Long? = null
+)
+
+data class DailyNutritionTotals(
+    val caloriesKcal: Double = 0.0,
+    val proteinGrams: Double = 0.0,
+    val fiberGrams: Double = 0.0,
+    val carbsGrams: Double = 0.0,
+    val fatGrams: Double = 0.0
+)
+
+data class DailyBloodGlucose(
+    val readingCount: Int,
+    val latestMgDl: Double
+)
+
+data class HealthConnectDailyData(
+    val weightSamplesByDate: Map<Long, List<Pair<Long, Double>>> = emptyMap(),
+    val stepsByDate: Map<Long, Long> = emptyMap(),
+    val exerciseSessionsByDate: Map<Long, List<ExerciseSessionSample>> = emptyMap(),
+    val bloodPressureReadingsByDate: Map<Long, Int> = emptyMap(),
+    val mindfulnessMinutesByDate: Map<Long, Double> = emptyMap(),
+    val sleepHoursByDate: Map<Long, Double> = emptyMap(),
+    val nutritionLogCountByDate: Map<Long, Int> = emptyMap(),
+    val nutritionTotalsByDate: Map<Long, DailyNutritionTotals> = emptyMap(),
+    val hydrationOzByDate: Map<Long, Double> = emptyMap(),
+    val distanceMilesByDate: Map<Long, Double> = emptyMap(),
+    val activeCaloriesKcalByDate: Map<Long, Double> = emptyMap(),
+    val floorsClimbedByDate: Map<Long, Double> = emptyMap(),
+    val bodyFatPercentByDate: Map<Long, Double> = emptyMap(),
+    val restingHeartRateBpmByDate: Map<Long, Double> = emptyMap(),
+    val bloodGlucoseByDate: Map<Long, DailyBloodGlucose> = emptyMap()
+)
+
 data class DateRangeChunk(
     val startDate: LocalDate,
     val endDate: LocalDate
@@ -47,6 +88,7 @@ object HealthConnectEvaluator {
     const val DEFAULT_CHUNK_DAYS = 30
     private const val GRAMS_PER_KG = 1000.0
     private const val GRAMS_PER_LB = 453.59237
+    private const val MG_DL_PER_MMOL_L = 18.0182
 
     fun buildDateChunks(
         daysBack: Int,
@@ -68,92 +110,179 @@ object HealthConnectEvaluator {
         return chunks
     }
 
-    fun evaluateForHabit(
+    /**
+     * Merges overlapping [startMillis, endMillis) intervals and returns total covered milliseconds.
+     * Used to avoid double-counting concurrent records from multiple apps or devices.
+     */
+    fun mergedDurationMillis(intervals: List<Pair<Long, Long>>): Long {
+        if (intervals.isEmpty()) return 0L
+        val valid = intervals
+            .filter { (start, end) -> end > start }
+            .sortedBy { it.first }
+        if (valid.isEmpty()) return 0L
+
+        var totalMillis = 0L
+        var currentStart = valid.first().first
+        var currentEnd = valid.first().second
+
+        for (i in 1 until valid.size) {
+            val (nextStart, nextEnd) = valid[i]
+            if (nextStart <= currentEnd) {
+                if (nextEnd > currentEnd) {
+                    currentEnd = nextEnd
+                }
+            } else {
+                totalMillis += (currentEnd - currentStart)
+                currentStart = nextStart
+                currentEnd = nextEnd
+            }
+        }
+        totalMillis += (currentEnd - currentStart)
+        return totalMillis
+    }
+
+    fun evaluate(
         habit: Habit,
-        date: LocalDate,
-        weights: List<HcWeightSample>,
-        steps: List<HcStepsSample>,
-        walks: List<HcWalkSessionSample>,
-        bloodPressures: List<HcBloodPressureSample> = emptyList()
+        dateEpochDay: Long,
+        data: HealthConnectDailyData
     ): HcDailyEvaluation? {
         if (habit.isArchived || habit.healthConnectMetric == HealthConnectMetric.NONE) {
             return null
         }
-        val epochDay = date.toEpochDay()
 
         return when (habit.healthConnectMetric) {
             HealthConnectMetric.NONE -> null
-            HealthConnectMetric.WEIGHT -> {
-                val latest = weights
-                    .filter { it.date == date }
-                    .maxByOrNull { it.timeMillis } ?: return null
-                val numericValue = if (habit.type == HabitType.NUMERIC) {
-                    val usePounds = habit.unit?.trim()?.lowercase()?.startsWith("lb") == true
-                    val raw = if (usePounds) {
-                        latest.grams / GRAMS_PER_LB
-                    } else {
-                        latest.grams / GRAMS_PER_KG
-                    }
-                    roundOneDecimal(raw)
-                } else {
-                    1.0
-                }
-                HcDailyEvaluation(
-                    habitId = habit.id,
-                    dateEpochDay = epochDay,
-                    value = numericValue,
-                    completed = true
-                )
-            }
-            HealthConnectMetric.STEPS -> {
-                val dailySteps = steps.filter { it.date == date }
-                if (dailySteps.isEmpty()) return null
-                val totalSteps = dailySteps.sumOf { it.count }.toDouble()
-                val threshold = habit.targetValue ?: DEFAULT_STEPS_TARGET
-                HcDailyEvaluation(
-                    habitId = habit.id,
-                    dateEpochDay = epochDay,
-                    value = totalSteps,
-                    completed = totalSteps >= threshold
-                )
-            }
-            HealthConnectMetric.WALK_SESSION -> {
-                val dailyWalks = walks.filter { it.date == date }
-                if (dailyWalks.isEmpty()) return null
+            HealthConnectMetric.WEIGHT -> evaluateWeight(habit, dateEpochDay, data)
+            HealthConnectMetric.STEPS -> evaluateSteps(habit, dateEpochDay, data)
+            HealthConnectMetric.WALK_SESSION -> evaluateWorkout(
+                habit = habit,
+                dateEpochDay = dateEpochDay,
+                data = data,
+                forcedSubtype = WorkoutSubtype.WALKING
+            )
+            HealthConnectMetric.WORKOUT -> evaluateWorkout(
+                habit = habit,
+                dateEpochDay = dateEpochDay,
+                data = data,
+                forcedSubtype = WorkoutSubtype.fromRaw(habit.healthConnectSubtype)
+            )
+            HealthConnectMetric.MINDFULNESS -> evaluatePositiveTotal(
+                habit = habit,
+                dateEpochDay = dateEpochDay,
+                rawTotal = data.mindfulnessMinutesByDate[dateEpochDay],
+                defaultTarget = 10.0,
+                roundDecimals = 1
+            )
+            HealthConnectMetric.SLEEP -> evaluatePositiveTotal(
+                habit = habit,
+                dateEpochDay = dateEpochDay,
+                rawTotal = data.sleepHoursByDate[dateEpochDay],
+                defaultTarget = 7.5,
+                roundDecimals = 2
+            )
+            HealthConnectMetric.NUTRITION -> evaluateNutrition(habit, dateEpochDay, data)
+            HealthConnectMetric.HYDRATION -> evaluatePositiveTotal(
+                habit = habit,
+                dateEpochDay = dateEpochDay,
+                rawTotal = data.hydrationOzByDate[dateEpochDay],
+                defaultTarget = 64.0,
+                roundDecimals = 1
+            )
+            HealthConnectMetric.DISTANCE -> evaluatePositiveTotal(
+                habit = habit,
+                dateEpochDay = dateEpochDay,
+                rawTotal = data.distanceMilesByDate[dateEpochDay],
+                defaultTarget = 3.0,
+                roundDecimals = 2
+            )
+            HealthConnectMetric.ACTIVE_CALORIES -> evaluatePositiveTotal(
+                habit = habit,
+                dateEpochDay = dateEpochDay,
+                rawTotal = data.activeCaloriesKcalByDate[dateEpochDay],
+                defaultTarget = 400.0,
+                roundDecimals = 1
+            )
+            HealthConnectMetric.FLOORS_CLIMBED -> evaluatePositiveTotal(
+                habit = habit,
+                dateEpochDay = dateEpochDay,
+                rawTotal = data.floorsClimbedByDate[dateEpochDay],
+                defaultTarget = 10.0,
+                roundDecimals = 1
+            )
+            HealthConnectMetric.BODY_FAT -> {
+                val pct = data.bodyFatPercentByDate[dateEpochDay] ?: return null
                 if (habit.type == HabitType.NUMERIC) {
-                    val totalMinutes = roundOneDecimal(dailyWalks.sumOf { it.durationMinutes })
-                    val targetMinutes = habit.targetValue ?: 1.0
+                    val value = roundOneDecimal(pct)
+                    val completed = habit.targetValue?.let { target ->
+                        habit.comparisonMode.isMet(value, target)
+                    } ?: true
                     HcDailyEvaluation(
                         habitId = habit.id,
-                        dateEpochDay = epochDay,
-                        value = totalMinutes,
-                        completed = totalMinutes >= targetMinutes
+                        dateEpochDay = dateEpochDay,
+                        value = value,
+                        completed = completed
                     )
                 } else {
                     HcDailyEvaluation(
                         habitId = habit.id,
-                        dateEpochDay = epochDay,
+                        dateEpochDay = dateEpochDay,
                         value = 1.0,
                         completed = true
                     )
                 }
             }
+            HealthConnectMetric.RESTING_HEART_RATE -> evaluatePositiveTotal(
+                habit = habit,
+                dateEpochDay = dateEpochDay,
+                rawTotal = data.restingHeartRateBpmByDate[dateEpochDay],
+                defaultTarget = 65.0,
+                roundDecimals = 1
+            )
             HealthConnectMetric.BLOOD_PRESSURE -> {
-                val dailyReadings = bloodPressures.filter { it.date == date }
-                if (dailyReadings.isEmpty()) return null
+                val count = data.bloodPressureReadingsByDate[dateEpochDay] ?: 0
+                if (count <= 0) return null
                 if (habit.type == HabitType.NUMERIC) {
-                    val count = dailyReadings.size.toDouble()
+                    val value = count.toDouble()
                     val target = habit.targetValue ?: 1.0
                     HcDailyEvaluation(
                         habitId = habit.id,
-                        dateEpochDay = epochDay,
-                        value = count,
-                        completed = count >= target
+                        dateEpochDay = dateEpochDay,
+                        value = value,
+                        completed = habit.comparisonMode.isMet(value, target)
                     )
                 } else {
                     HcDailyEvaluation(
                         habitId = habit.id,
-                        dateEpochDay = epochDay,
+                        dateEpochDay = dateEpochDay,
+                        value = 1.0,
+                        completed = true
+                    )
+                }
+            }
+            HealthConnectMetric.BLOOD_GLUCOSE -> {
+                val glucose = data.bloodGlucoseByDate[dateEpochDay] ?: return null
+                if (glucose.readingCount <= 0) return null
+                if (habit.type == HabitType.NUMERIC) {
+                    val unitLower = habit.unit?.trim()?.lowercase().orEmpty()
+                    val raw = if (unitLower.contains("mmol")) {
+                        glucose.latestMgDl / MG_DL_PER_MMOL_L
+                    } else {
+                        glucose.latestMgDl
+                    }
+                    val value = roundOneDecimal(raw)
+                    val completed = habit.targetValue?.let { target ->
+                        habit.comparisonMode.isMet(value, target)
+                    } ?: true
+                    HcDailyEvaluation(
+                        habitId = habit.id,
+                        dateEpochDay = dateEpochDay,
+                        value = value,
+                        completed = completed
+                    )
+                } else {
+                    HcDailyEvaluation(
+                        habitId = habit.id,
+                        dateEpochDay = dateEpochDay,
                         value = 1.0,
                         completed = true
                     )
@@ -162,11 +291,222 @@ object HealthConnectEvaluator {
         }
     }
 
+    /**
+     * Legacy convenience wrapper kept for compatibility with existing unit tests.
+     */
+    fun evaluateForHabit(
+        habit: Habit,
+        date: LocalDate,
+        weights: List<HcWeightSample>,
+        steps: List<HcStepsSample>,
+        walks: List<HcWalkSessionSample>,
+        bloodPressures: List<HcBloodPressureSample> = emptyList()
+    ): HcDailyEvaluation? {
+        val data = HealthConnectDailyData(
+            weightSamplesByDate = weights.groupBy({ it.date.toEpochDay() }, { it.timeMillis to it.grams }),
+            stepsByDate = steps.groupBy { it.date.toEpochDay() }
+                .mapValues { (_, items) -> items.sumOf { it.count } },
+            exerciseSessionsByDate = walks.groupBy(
+                keySelector = { it.date.toEpochDay() },
+                valueTransform = {
+                    ExerciseSessionSample(
+                        subtypes = setOf(WorkoutSubtype.WALKING),
+                        durationMinutes = it.durationMinutes
+                    )
+                }
+            ),
+            bloodPressureReadingsByDate = bloodPressures.groupingBy { it.date.toEpochDay() }.eachCount()
+        )
+        return evaluate(habit, date.toEpochDay(), data)
+    }
+
+    private fun evaluateWeight(
+        habit: Habit,
+        dateEpochDay: Long,
+        data: HealthConnectDailyData
+    ): HcDailyEvaluation? {
+        val latest = data.weightSamplesByDate[dateEpochDay]
+            ?.maxByOrNull { it.first } ?: return null
+        val grams = latest.second
+        if (habit.type == HabitType.NUMERIC) {
+            val usePounds = habit.unit?.trim()?.lowercase()?.startsWith("lb") == true
+            val raw = if (usePounds) grams / GRAMS_PER_LB else grams / GRAMS_PER_KG
+            val value = roundOneDecimal(raw)
+            val completed = habit.targetValue?.let { target ->
+                habit.comparisonMode.isMet(value, target)
+            } ?: true
+            return HcDailyEvaluation(
+                habitId = habit.id,
+                dateEpochDay = dateEpochDay,
+                value = value,
+                completed = completed
+            )
+        }
+        return HcDailyEvaluation(
+            habitId = habit.id,
+            dateEpochDay = dateEpochDay,
+            value = 1.0,
+            completed = true
+        )
+    }
+
+    private fun evaluateSteps(
+        habit: Habit,
+        dateEpochDay: Long,
+        data: HealthConnectDailyData
+    ): HcDailyEvaluation? {
+        val total = data.stepsByDate[dateEpochDay] ?: return null
+        if (total <= 0L) return null
+        if (habit.type == HabitType.YES_NO) {
+            return HcDailyEvaluation(
+                habitId = habit.id,
+                dateEpochDay = dateEpochDay,
+                value = 1.0,
+                completed = true
+            )
+        }
+        val value = total.toDouble()
+        val threshold = habit.targetValue ?: DEFAULT_STEPS_TARGET
+        return HcDailyEvaluation(
+            habitId = habit.id,
+            dateEpochDay = dateEpochDay,
+            value = value,
+            completed = habit.comparisonMode.isMet(value, threshold)
+        )
+    }
+
+    private fun evaluateWorkout(
+        habit: Habit,
+        dateEpochDay: Long,
+        data: HealthConnectDailyData,
+        forcedSubtype: WorkoutSubtype
+    ): HcDailyEvaluation? {
+        val sessions = data.exerciseSessionsByDate[dateEpochDay].orEmpty()
+        val matching = if (forcedSubtype == WorkoutSubtype.ANY) {
+            sessions
+        } else {
+            sessions.filter { forcedSubtype in it.subtypes }
+        }
+        if (matching.isEmpty()) return null
+
+        if (habit.type == HabitType.YES_NO) {
+            return HcDailyEvaluation(
+                habitId = habit.id,
+                dateEpochDay = dateEpochDay,
+                value = 1.0,
+                completed = true
+            )
+        }
+
+        val timedIntervals = matching.mapNotNull { sample ->
+            val start = sample.startMillis
+            val end = sample.endMillis
+            if (start != null && end != null && end > start) start to end else null
+        }
+        val rawMinutes = if (timedIntervals.size == matching.size && timedIntervals.isNotEmpty()) {
+            mergedDurationMillis(timedIntervals) / 60_000.0
+        } else {
+            matching.sumOf { it.durationMinutes }
+        }
+        val totalMinutes = roundOneDecimal(rawMinutes)
+        val target = habit.targetValue ?: 30.0
+        return HcDailyEvaluation(
+            habitId = habit.id,
+            dateEpochDay = dateEpochDay,
+            value = totalMinutes,
+            completed = habit.comparisonMode.isMet(totalMinutes, target)
+        )
+    }
+
+    private fun evaluateNutrition(
+        habit: Habit,
+        dateEpochDay: Long,
+        data: HealthConnectDailyData
+    ): HcDailyEvaluation? {
+        val logCount = data.nutritionLogCountByDate[dateEpochDay] ?: 0
+        val totals = data.nutritionTotalsByDate[dateEpochDay]
+
+        if (habit.type == HabitType.YES_NO) {
+            val hasNutrition = logCount > 0 || (totals != null && (
+                totals.caloriesKcal > 0.0 ||
+                    totals.proteinGrams > 0.0 ||
+                    totals.fiberGrams > 0.0 ||
+                    totals.carbsGrams > 0.0 ||
+                    totals.fatGrams > 0.0
+                ))
+            if (!hasNutrition) return null
+            return HcDailyEvaluation(
+                habitId = habit.id,
+                dateEpochDay = dateEpochDay,
+                value = 1.0,
+                completed = true
+            )
+        }
+
+        val subtype = NutritionSubtype.fromRaw(habit.healthConnectSubtype)
+        if (subtype == NutritionSubtype.ANY_LOG) {
+            if (logCount <= 0) return null
+            val value = logCount.toDouble()
+            val target = habit.targetValue ?: 1.0
+            return HcDailyEvaluation(
+                habitId = habit.id,
+                dateEpochDay = dateEpochDay,
+                value = value,
+                completed = habit.comparisonMode.isMet(value, target)
+            )
+        }
+
+        val rawValue = when (subtype) {
+            NutritionSubtype.ANY_LOG -> 0.0
+            NutritionSubtype.CALORIES_KCAL -> totals?.caloriesKcal ?: 0.0
+            NutritionSubtype.PROTEIN_G -> totals?.proteinGrams ?: 0.0
+            NutritionSubtype.FIBER_G -> totals?.fiberGrams ?: 0.0
+            NutritionSubtype.CARBS_G -> totals?.carbsGrams ?: 0.0
+            NutritionSubtype.FAT_G -> totals?.fatGrams ?: 0.0
+        }
+        if (rawValue <= 0.0) return null
+
+        val value = roundOneDecimal(rawValue)
+        val target = habit.targetValue ?: subtype.defaultTarget
+        return HcDailyEvaluation(
+            habitId = habit.id,
+            dateEpochDay = dateEpochDay,
+            value = value,
+            completed = habit.comparisonMode.isMet(value, target)
+        )
+    }
+
+    private fun evaluatePositiveTotal(
+        habit: Habit,
+        dateEpochDay: Long,
+        rawTotal: Double?,
+        defaultTarget: Double,
+        roundDecimals: Int
+    ): HcDailyEvaluation? {
+        if (rawTotal == null || rawTotal <= 0.0) return null
+        if (habit.type == HabitType.YES_NO) {
+            return HcDailyEvaluation(
+                habitId = habit.id,
+                dateEpochDay = dateEpochDay,
+                value = 1.0,
+                completed = true
+            )
+        }
+        val rounded = if (roundDecimals >= 2) roundTwoDecimals(rawTotal) else roundOneDecimal(rawTotal)
+        val target = habit.targetValue ?: defaultTarget
+        return HcDailyEvaluation(
+            habitId = habit.id,
+            dateEpochDay = dateEpochDay,
+            value = rounded,
+            completed = habit.comparisonMode.isMet(rounded, target)
+        )
+    }
+
     fun shouldApplyHealthConnectUpdate(
         existingLog: HabitLog?,
         evaluation: HcDailyEvaluation
     ): Boolean {
-        if (existingLog?.source == HabitLogSource.MANUAL) {
+        if (existingLog?.source == HabitLogSource.MANUAL || existingLog?.skipped == true) {
             return false
         }
         if (existingLog != null &&
@@ -179,4 +519,6 @@ object HealthConnectEvaluator {
     }
 
     private fun roundOneDecimal(value: Double): Double = (value * 10.0).roundToInt() / 10.0
+
+    private fun roundTwoDecimals(value: Double): Double = (value * 100.0).roundToInt() / 100.0
 }

@@ -391,12 +391,23 @@ fun SettingsScreen(
                         }
                         if (state.isHealthConnectSupported) {
                             HorizontalDivider()
+                            val hcRowGranted = state.hasAnyHealthConnectPermission &&
+                                state.missingHealthConnectMetrics.isEmpty()
                             PermissionRow(
                                 label = "Health Connect Access",
-                                granted = state.hasAnyHealthConnectPermission,
-                                actionLabel = "Connect",
+                                granted = hcRowGranted,
+                                actionLabel = if (state.hasAnyHealthConnectPermission) "Manage" else "Connect",
                                 onAction = onRequestHealthConnectPermissions
                             )
+                            if (state.missingHealthConnectMetrics.isNotEmpty()) {
+                                Text(
+                                    text = "Missing permissions for active habits: ${
+                                        state.missingHealthConnectMetrics.joinToString(", ") { it.displayName }
+                                    }",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.tertiary
+                                )
+                            }
                             if (state.hasAnyHealthConnectPermission && !state.hasHealthConnectHistoryPermission) {
                                 Text(
                                     text = "History access (READ_HEALTH_DATA_HISTORY) is not granted yet — backfill is limited to 30 days until enabled in Health Connect.",
@@ -808,7 +819,7 @@ private fun BackfillRangePickerDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "Import past Weight, Steps, Walking Sessions, and Blood Pressure readings into linked habits without overwriting any manual logs.",
+                    text = "Import past Health Connect data (Mindfulness, Workouts, Sleep, Nutrition, Activity, and Vitals) into linked habits without overwriting any manual logs.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

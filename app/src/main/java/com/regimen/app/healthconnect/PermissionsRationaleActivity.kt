@@ -61,7 +61,7 @@ class PermissionsRationaleActivity : ComponentActivity() {
                                     style = MaterialTheme.typography.titleMedium
                                 )
                                 Text(
-                                    text = "Regimen reads your Weight, Steps, Walking Exercise Sessions, and Blood Pressure locally on your device (including optional historical backfill) to automatically complete linked habits and keep your streak accurate.",
+                                    text = "Regimen reads only the Health Connect categories you connect to your active habits—such as Mindfulness, Workouts, Sleep, Nutrition, Hydration, Steps, Distance, Active Calories, Floors Climbed, Weight, Body Fat, Resting Heart Rate, Blood Pressure, and Blood Glucose (plus optional background & history access)—locally on your device to automatically complete linked habits and keep your streak accurate.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

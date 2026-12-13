@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.regimen.app.alarms.ReminderSettings
 import com.regimen.app.data.entity.Habit
+import com.regimen.app.data.model.HabitComparisonMode
 import com.regimen.app.data.model.HabitFrequencyType
 import com.regimen.app.data.model.HabitType
 import com.regimen.app.data.model.HealthConnectMetric
@@ -180,6 +181,7 @@ fun HabitsScreen(
                     isViewingToday = state.isViewingToday,
                     isHealthConnectSupported = state.isHealthConnectSupported,
                     hasPermissions = state.hasHealthConnectPermissions,
+                    missingMetrics = state.missingHealthConnectMetrics,
                     isSyncing = state.isSyncingHealthConnect,
                     statusMessage = state.healthConnectStatusMessage,
                     onConnectPermissions = onRequestHealthConnectPermissions,
@@ -366,6 +368,7 @@ private fun HabitsSummaryCard(
     isViewingToday: Boolean,
     isHealthConnectSupported: Boolean,
     hasPermissions: Boolean,
+    missingMetrics: List<HealthConnectMetric>,
     isSyncing: Boolean,
     statusMessage: String?,
     onConnectPermissions: () -> Unit,
@@ -431,7 +434,11 @@ private fun HabitsSummaryCard(
                         },
                         label = {
                             Text(
-                                if (hasPermissions) "Health Connect linked" else "Connect Health Connect"
+                                when {
+                                    missingMetrics.isNotEmpty() -> "Grant Health Connect access"
+                                    hasPermissions -> "Health Connect linked"
+                                    else -> "Connect Health Connect"
+                                }
                             )
                         }
                     )
@@ -448,6 +455,13 @@ private fun HabitsSummaryCard(
                             label = { Text(if (isSyncing) "Syncing..." else "Sync Now") }
                         )
                     }
+                }
+                if (missingMetrics.isNotEmpty()) {
+                    Text(
+                        text = "Missing access for active habits: ${missingMetrics.joinToString(", ") { it.displayName }}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.tertiary
+                    )
                 }
                 statusMessage?.let { msg ->
                     Text(
@@ -670,9 +684,10 @@ private fun HabitCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val targetPrefix = if (habit.comparisonMode == HabitComparisonMode.AT_MOST) "≤ " else ""
                     TextButton(onClick = onOpenNumericInput) {
                         Text(
-                            text = "${MedFormatters.formatQuantity(item.todayValue)} / ${MedFormatters.formatQuantity(target)}$unitSuffix"
+                            text = "${MedFormatters.formatQuantity(item.todayValue)} / $targetPrefix${MedFormatters.formatQuantity(target)}$unitSuffix"
                         )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

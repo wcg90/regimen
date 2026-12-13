@@ -2,6 +2,7 @@ package com.regimen.app.data.entity
 
 import androidx.room.Entity
 import androidx.room.PrimaryKey
+import com.regimen.app.data.model.HabitComparisonMode
 import com.regimen.app.data.model.HabitFrequencyType
 import com.regimen.app.data.model.HabitType
 import com.regimen.app.data.model.HealthConnectMetric
@@ -20,5 +21,7 @@ data class Habit(
     val sortOrder: Int = 0,
     val isArchived: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
-    val reminderTimeMinutes: Int? = null
+    val reminderTimeMinutes: Int? = null,
+    val healthConnectSubtype: String? = null,
+    val comparisonMode: HabitComparisonMode = HabitComparisonMode.AT_LEAST
 )

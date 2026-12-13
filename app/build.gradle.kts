@@ -10,7 +10,7 @@ plugins {
 
 android {
     namespace = "com.regimen.app"
-    compileSdk = 35
+    compileSdk = 37
     buildToolsVersion = "36.0.0"
 
     defaultConfig {

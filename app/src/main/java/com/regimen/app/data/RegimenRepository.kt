@@ -7,10 +7,14 @@ import com.regimen.app.data.entity.HabitLog
 import com.regimen.app.data.entity.MedLog
 import com.regimen.app.data.entity.MedSchedule
 import com.regimen.app.data.entity.Medication
+import com.regimen.app.data.model.HabitComparisonMode
 import com.regimen.app.data.model.HabitLogSource
 import com.regimen.app.data.model.HabitType
+import com.regimen.app.data.model.HealthConnectMetric
 import com.regimen.app.data.model.MedLogStatus
+import com.regimen.app.data.model.NutritionSubtype
 import com.regimen.app.data.model.TimeBlock
+import com.regimen.app.data.model.WorkoutSubtype
 import kotlinx.coroutines.flow.Flow
 import java.time.Instant
 import java.time.ZoneId
@@ -506,6 +510,16 @@ class RegimenRepository(
         }
         val cleanFrequencyTarget = habit.frequencyTarget.coerceIn(1, 7)
         val cleanReminderTime = habit.reminderTimeMinutes?.coerceIn(0, 23 * 60 + 59)
+        val cleanSubtype = when (habit.healthConnectMetric) {
+            HealthConnectMetric.WORKOUT -> WorkoutSubtype.fromRaw(habit.healthConnectSubtype).name
+            HealthConnectMetric.NUTRITION -> NutritionSubtype.fromRaw(habit.healthConnectSubtype).name
+            else -> null
+        }
+        val cleanComparisonMode = if (habit.type == HabitType.NUMERIC) {
+            habit.comparisonMode
+        } else {
+            HabitComparisonMode.AT_LEAST
+        }
 
         val savedId = database.withTransaction {
             if (habit.id == 0L) {
@@ -517,7 +531,9 @@ class RegimenRepository(
                         unit = cleanUnit,
                         frequencyTarget = cleanFrequencyTarget,
                         sortOrder = sortOrder,
-                        reminderTimeMinutes = cleanReminderTime
+                        reminderTimeMinutes = cleanReminderTime,
+                        healthConnectSubtype = cleanSubtype,
+                        comparisonMode = cleanComparisonMode
                     )
                 )
             } else {
@@ -526,7 +542,9 @@ class RegimenRepository(
                     targetValue = cleanTarget,
                     unit = cleanUnit,
                     frequencyTarget = cleanFrequencyTarget,
-                    reminderTimeMinutes = cleanReminderTime
+                    reminderTimeMinutes = cleanReminderTime,
+                    healthConnectSubtype = cleanSubtype,
+                    comparisonMode = cleanComparisonMode
                 )
                 habitDao.update(updated)
                 updated.id
@@ -598,7 +616,7 @@ class RegimenRepository(
         database.withTransaction {
             val habit = habitDao.getById(habitId) ?: return@withTransaction
             val target = (habit.targetValue ?: 1.0).coerceAtLeast(0.1)
-            val isCompleted = safeValue >= target
+            val isCompleted = habit.comparisonMode.isMet(safeValue, target)
             val existing = habitLogDao.getByHabitAndDate(habitId, dateEpochDay)
 
             if (existing == null) {
@@ -696,7 +714,16 @@ class RegimenRepository(
                 1.0
             }
             val nextValue = if (habit.type == HabitType.NUMERIC) {
-                maxOf(existing?.value ?: 0.0, targetValue)
+                if (habit.comparisonMode == HabitComparisonMode.AT_MOST) {
+                    val existingVal = existing?.value
+                    if (existingVal != null && habit.comparisonMode.isMet(existingVal, targetValue)) {
+                        existingVal
+                    } else {
+                        targetValue
+                    }
+                } else {
+                    maxOf(existing?.value ?: 0.0, targetValue)
+                }
             } else {
                 1.0
             }

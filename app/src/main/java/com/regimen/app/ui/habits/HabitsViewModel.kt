@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.regimen.app.AppContainer
 import com.regimen.app.data.RegimenRepository
 import com.regimen.app.data.entity.Habit
+import com.regimen.app.data.model.HealthConnectMetric
 import com.regimen.app.domain.HabitStatsCalculator
 import com.regimen.app.healthconnect.HealthConnectHabitSyncManager
 import com.regimen.app.healthconnect.HealthConnectPermissions
@@ -32,9 +33,7 @@ class HabitsViewModel(
 ) : ViewModel() {
 
     private val hcSupportedState = MutableStateFlow(HealthConnectPermissions.isSupported(appContext))
-    private val hcPermissionState = MutableStateFlow(
-        HealthConnectPermissions.hasAnyCorePermission(appContext)
-    )
+    private val hcRefreshTick = MutableStateFlow(0)
     private val hcSyncingState = MutableStateFlow(false)
     private val hcStatusMessageState = MutableStateFlow<String?>(null)
     private val selectedDateState = MutableStateFlow<LocalDate?>(null)
@@ -58,11 +57,11 @@ class HabitsViewModel(
 
         val hcFlagsFlow = combine(
             hcSupportedState,
-            hcPermissionState,
+            hcRefreshTick,
             hcSyncingState,
             hcStatusMessageState
-        ) { supported, hasPerms, syncing, message ->
-            HcFlags(supported, hasPerms, syncing, message)
+        ) { supported, tick, syncing, message ->
+            HcFlags(supported, tick, syncing, message)
         }
 
         combine(
@@ -83,6 +82,14 @@ class HabitsViewModel(
             val logsByHabit = logs.groupBy { it.habitId }
             val active = allHabits.filter { !it.isArchived }
             val archived = allHabits.filter { it.isArchived }
+            val hasLinkedHc = active.any { it.healthConnectMetric != HealthConnectMetric.NONE }
+            val missingHcMetrics = if (hcFlags.supported) {
+                HealthConnectPermissions.missingMetricsForHabits(appContext, active)
+            } else {
+                emptyList()
+            }
+            val hasHcAccess = hcFlags.supported &&
+                HealthConnectPermissions.hasAnyPermissionForHabits(appContext, active)
 
             val activeItems = active
                 .map { habit ->
@@ -119,7 +126,9 @@ class HabitsViewModel(
                 skippedTodayCount = activeItems.count { it.isSkippedToday },
                 totalActiveCount = activeItems.size,
                 isHealthConnectSupported = hcFlags.supported,
-                hasHealthConnectPermissions = hcFlags.hasPermissions,
+                hasHealthConnectPermissions = hasHcAccess,
+                hasLinkedHealthConnectHabits = hasLinkedHc,
+                missingHealthConnectMetrics = missingHcMetrics,
                 isSyncingHealthConnect = hcFlags.isSyncing,
                 healthConnectStatusMessage = hcFlags.message
             )
@@ -137,12 +146,12 @@ class HabitsViewModel(
 
     fun refreshHealthConnectStatus() {
         hcSupportedState.value = HealthConnectPermissions.isSupported(appContext)
-        hcPermissionState.value = HealthConnectPermissions.hasAnyCorePermission(appContext)
+        hcRefreshTick.value += 1
     }
 
     fun syncOnTabOpened() {
         refreshHealthConnectStatus()
-        if (!hcSupportedState.value || !hcPermissionState.value) return
+        if (!hcSupportedState.value || !HealthConnectPermissions.hasAnyCorePermission(appContext)) return
         viewModelScope.launch {
             hcSyncingState.value = true
             runCatching {
@@ -311,7 +320,7 @@ class HabitsViewModel(
 
     private data class HcFlags(
         val supported: Boolean,
-        val hasPermissions: Boolean,
+        val refreshTick: Int,
         val isSyncing: Boolean,
         val message: String?
     )

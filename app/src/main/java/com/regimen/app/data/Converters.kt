@@ -1,6 +1,7 @@
 package com.regimen.app.data
 
 import androidx.room.TypeConverter
+import com.regimen.app.data.model.HabitComparisonMode
 import com.regimen.app.data.model.HabitFrequencyType
 import com.regimen.app.data.model.HabitLogSource
 import com.regimen.app.data.model.HabitType
@@ -45,4 +46,11 @@ class Converters {
 
     @TypeConverter
     fun toHabitLogSource(value: String): HabitLogSource = HabitLogSource.valueOf(value)
+
+    @TypeConverter
+    fun fromHabitComparisonMode(value: HabitComparisonMode): String = value.name
+
+    @TypeConverter
+    fun toHabitComparisonMode(value: String): HabitComparisonMode =
+        HabitComparisonMode.fromRaw(value)
 }

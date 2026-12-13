@@ -119,7 +119,7 @@ class MainActivity : ComponentActivity() {
                         if (HealthConnectPermissions.hasAnyCorePermission(this@MainActivity)) {
                             HealthConnectPermissions.openManagePermissions(this@MainActivity)
                         } else if (HealthConnectPermissions.isSupported(this@MainActivity)) {
-                            healthPermissionsLauncher.launch(HealthConnectPermissions.allPermissions)
+                            healthPermissionsLauncher.launch(HealthConnectPermissions.requestablePermissions())
                         }
                     }
                 )

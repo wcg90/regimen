@@ -5,6 +5,7 @@ import com.regimen.app.data.entity.HabitLog
 import com.regimen.app.data.entity.MedLog
 import com.regimen.app.data.entity.MedSchedule
 import com.regimen.app.data.entity.Medication
+import com.regimen.app.data.model.HabitComparisonMode
 import com.regimen.app.data.model.HabitFrequencyType
 import com.regimen.app.data.model.HabitLogSource
 import com.regimen.app.data.model.HabitType
@@ -33,7 +34,7 @@ data class BackupSummary(
 )
 
 object BackupPayload {
-    const val CURRENT_SCHEMA_VERSION = 4
+    const val CURRENT_SCHEMA_VERSION = 5
 
     fun toJson(data: BackupData): String {
         val root = JSONObject().apply {
@@ -121,6 +122,12 @@ object BackupPayload {
                         } else {
                             put("reminderTimeMinutes", JSONObject.NULL)
                         }
+                        if (habit.healthConnectSubtype != null) {
+                            put("healthConnectSubtype", habit.healthConnectSubtype)
+                        } else {
+                            put("healthConnectSubtype", JSONObject.NULL)
+                        }
+                        put("comparisonMode", habit.comparisonMode.name)
                     }
                 )
             }
@@ -299,6 +306,23 @@ object BackupPayload {
                     )
                 }
 
+                val comparisonMode = if (!obj.has("comparisonMode") || obj.isNull("comparisonMode")) {
+                    HabitComparisonMode.AT_LEAST
+                } else {
+                    val rawMode = obj.getString("comparisonMode")
+                    try {
+                        HabitComparisonMode.valueOf(rawMode)
+                    } catch (_: IllegalArgumentException) {
+                        throw IllegalArgumentException("Habit $id has invalid comparisonMode: $rawMode")
+                    }
+                }
+
+                val healthConnectSubtype = if (!obj.has("healthConnectSubtype") || obj.isNull("healthConnectSubtype")) {
+                    null
+                } else {
+                    obj.getString("healthConnectSubtype")
+                }
+
                 habits.add(
                     Habit(
                         id = id,
@@ -316,7 +340,9 @@ object BackupPayload {
                             null
                         } else {
                             obj.getInt("reminderTimeMinutes")
-                        }
+                        },
+                        healthConnectSubtype = healthConnectSubtype,
+                        comparisonMode = comparisonMode
                     )
                 )
             }

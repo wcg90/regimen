@@ -26,7 +26,7 @@ import com.regimen.app.data.entity.Medication
         Habit::class,
         HabitLog::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -98,6 +98,15 @@ abstract class RegimenDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5: Migration = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `habits` ADD COLUMN `healthConnectSubtype` TEXT")
+                db.execSQL(
+                    "ALTER TABLE `habits` ADD COLUMN `comparisonMode` TEXT NOT NULL DEFAULT 'AT_LEAST'"
+                )
+            }
+        }
+
         @Volatile
         private var instance: RegimenDatabase? = null
 
@@ -108,7 +117,7 @@ abstract class RegimenDatabase : RoomDatabase() {
                     RegimenDatabase::class.java,
                     "regimen.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                     .also { instance = it }
             }

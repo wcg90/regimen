@@ -3,6 +3,7 @@ package com.regimen.app.ui.habits
 import com.regimen.app.data.entity.Habit
 import com.regimen.app.data.entity.HabitLog
 import com.regimen.app.data.model.HabitLogSource
+import com.regimen.app.data.model.HealthConnectMetric
 import com.regimen.app.domain.HabitStats
 import java.time.LocalDate
 
@@ -31,6 +32,8 @@ data class HabitsUiState(
     val totalActiveCount: Int = 0,
     val isHealthConnectSupported: Boolean = false,
     val hasHealthConnectPermissions: Boolean = false,
+    val hasLinkedHealthConnectHabits: Boolean = false,
+    val missingHealthConnectMetrics: List<HealthConnectMetric> = emptyList(),
     val isSyncingHealthConnect: Boolean = false,
     val healthConnectStatusMessage: String? = null
 ) {

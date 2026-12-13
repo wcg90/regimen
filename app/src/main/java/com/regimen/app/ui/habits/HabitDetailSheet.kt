@@ -126,7 +126,7 @@ fun HabitDetailSheet(
                         append(" • ${MedFormatters.formatMinutesOfDay(it)}")
                     }
                     if (habit.healthConnectMetric != HealthConnectMetric.NONE) {
-                        append(" • Health Connect: ${habit.healthConnectMetric.displayName}")
+                        append(" • Health Connect: ${habit.healthConnectMetric.displaySummary(habit.healthConnectSubtype)}")
                     }
                 }
                 Text(

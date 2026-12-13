@@ -16,6 +16,7 @@ import com.regimen.app.backup.DailyAutoBackupPolicy
 import com.regimen.app.backup.DailyAutoBackupScheduler
 import com.regimen.app.data.RegimenDatabase
 import com.regimen.app.data.RegimenRepository
+import com.regimen.app.data.model.HealthConnectMetric
 import com.regimen.app.data.model.TimeBlock
 import com.regimen.app.domain.ComplianceReport
 import com.regimen.app.domain.ComplianceReportCalculator
@@ -51,6 +52,8 @@ data class ReportsUiState(
     val isHealthConnectSupported: Boolean = false,
     val hasAnyHealthConnectPermission: Boolean = false,
     val hasHealthConnectHistoryPermission: Boolean = false,
+    val missingHealthConnectMetrics: List<HealthConnectMetric> = emptyList(),
+    val hasLinkedHealthConnectHabits: Boolean = false,
     val isBackfillingHealthConnect: Boolean = false,
     val backfillStatusMessage: String? = null,
     val themeSettings: ThemeSettings = ThemeSettings(),
@@ -79,6 +82,7 @@ class ReportsViewModel(
     private val hcSupportedState = MutableStateFlow(HealthConnectPermissions.isSupported(appContext))
     private val hcAnyPermState = MutableStateFlow(HealthConnectPermissions.hasAnyCorePermission(appContext))
     private val hcHistoryPermState = MutableStateFlow(HealthConnectPermissions.hasHistoryReadPermission(appContext))
+    private val hcRefreshTick = MutableStateFlow(0)
     private val hcBackfillingState = MutableStateFlow(false)
     private val hcBackfillStatusState = MutableStateFlow<String?>(null)
     private val busyState = MutableStateFlow(false)
@@ -97,13 +101,25 @@ class ReportsViewModel(
     }
 
     private val hcFlagsFlow = combine(
-        hcSupportedState,
-        hcAnyPermState,
-        hcHistoryPermState,
+        combine(
+            hcSupportedState,
+            hcAnyPermState,
+            hcHistoryPermState,
+            hcRefreshTick
+        ) { supported, anyPerm, historyPerm, tick ->
+            Triple(supported, anyPerm, historyPerm) to tick
+        },
         hcBackfillingState,
         hcBackfillStatusState
-    ) { supported, anyPerm, historyPerm, backfilling, backfillStatus ->
-        HcReportFlags(supported, anyPerm, historyPerm, backfilling, backfillStatus)
+    ) { permsAndTick, backfilling, backfillStatus ->
+        HcReportFlags(
+            supported = permsAndTick.first.first,
+            anyPermission = permsAndTick.first.second,
+            historyPermission = permsAndTick.first.third,
+            refreshTick = permsAndTick.second,
+            backfilling = backfilling,
+            backfillStatus = backfillStatus
+        )
     }
 
     private val flagsFlow = combine(
@@ -167,6 +183,16 @@ class ReportsViewModel(
                 today = today,
                 zoneId = zone
             )
+            val activeHabits = snapshot.habits.filter { !it.isArchived }
+            val hasLinkedHc = activeHabits.any { it.healthConnectMetric != HealthConnectMetric.NONE }
+            val missingHcMetrics = if (flags.hcFlags.supported) {
+                HealthConnectPermissions.missingMetricsForHabits(appContext, activeHabits)
+            } else {
+                emptyList()
+            }
+            val hasEffectiveHcPermission = flags.hcFlags.supported &&
+                HealthConnectPermissions.hasAnyPermissionForHabits(appContext, activeHabits)
+
             ReportsUiState(
                 selectedWindow = flags.window,
                 complianceReport = report,
@@ -175,8 +201,10 @@ class ReportsViewModel(
                 logCount = totalMedLogs,
                 canScheduleExactAlarms = flags.exactAlarms,
                 isHealthConnectSupported = flags.hcFlags.supported,
-                hasAnyHealthConnectPermission = flags.hcFlags.anyPermission,
+                hasAnyHealthConnectPermission = hasEffectiveHcPermission,
                 hasHealthConnectHistoryPermission = flags.hcFlags.historyPermission,
+                missingHealthConnectMetrics = missingHcMetrics,
+                hasLinkedHealthConnectHabits = hasLinkedHc,
                 isBackfillingHealthConnect = flags.hcFlags.backfilling,
                 backfillStatusMessage = flags.hcFlags.backfillStatus,
                 themeSettings = theme,
@@ -201,6 +229,7 @@ class ReportsViewModel(
         hcSupportedState.value = HealthConnectPermissions.isSupported(appContext)
         hcAnyPermState.value = HealthConnectPermissions.hasAnyCorePermission(appContext)
         hcHistoryPermState.value = HealthConnectPermissions.hasHistoryReadPermission(appContext)
+        hcRefreshTick.value += 1
     }
 
     fun runHealthConnectBackfill(daysBack: Int) {
@@ -444,6 +473,7 @@ class ReportsViewModel(
         val supported: Boolean,
         val anyPermission: Boolean,
         val historyPermission: Boolean,
+        val refreshTick: Int,
         val backfilling: Boolean,
         val backfillStatus: String?
     )

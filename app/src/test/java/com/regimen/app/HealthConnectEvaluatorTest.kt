@@ -2,9 +2,12 @@ package com.regimen.app.healthconnect
 
 import com.regimen.app.data.entity.Habit
 import com.regimen.app.data.entity.HabitLog
+import com.regimen.app.data.model.HabitComparisonMode
 import com.regimen.app.data.model.HabitLogSource
 import com.regimen.app.data.model.HabitType
 import com.regimen.app.data.model.HealthConnectMetric
+import com.regimen.app.data.model.NutritionSubtype
+import com.regimen.app.data.model.WorkoutSubtype
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -268,5 +271,281 @@ class HealthConnectEvaluatorTest {
         assertFalse(
             HealthConnectEvaluator.shouldApplyHealthConnectUpdate(manualLog, deduplicatedEval)
         )
+
+        val skippedHcLog = inflatedHcLog.copy(skipped = true)
+        assertFalse(
+            HealthConnectEvaluator.shouldApplyHealthConnectUpdate(skippedHcLog, deduplicatedEval)
+        )
+    }
+
+    @Test
+    fun comparisonModeAtLeastAndAtMostNeverCompletesOnZero() {
+        assertFalse(HabitComparisonMode.AT_MOST.isMet(0.0, 2200.0))
+        assertTrue(HabitComparisonMode.AT_MOST.isMet(1850.0, 2200.0))
+        assertTrue(HabitComparisonMode.AT_MOST.isMet(2200.0, 2200.0))
+        assertFalse(HabitComparisonMode.AT_MOST.isMet(2201.0, 2200.0))
+        assertTrue(HabitComparisonMode.AT_LEAST.isMet(100.0, 100.0))
+        assertFalse(HabitComparisonMode.AT_LEAST.isMet(99.9, 100.0))
+
+        val calorieCapHabit = Habit(
+            id = 10L,
+            name = "Calorie Budget",
+            type = HabitType.NUMERIC,
+            targetValue = 2200.0,
+            unit = "kcal",
+            healthConnectMetric = HealthConnectMetric.NUTRITION,
+            healthConnectSubtype = NutritionSubtype.CALORIES_KCAL.name,
+            comparisonMode = HabitComparisonMode.AT_MOST
+        )
+        val epochDay = date.toEpochDay()
+
+        val zeroEval = HealthConnectEvaluator.evaluate(
+            habit = calorieCapHabit,
+            dateEpochDay = epochDay,
+            data = HealthConnectDailyData(
+                nutritionTotalsByDate = mapOf(epochDay to DailyNutritionTotals(caloriesKcal = 0.0))
+            )
+        )
+        assertNull(zeroEval)
+
+        val underEval = HealthConnectEvaluator.evaluate(
+            habit = calorieCapHabit,
+            dateEpochDay = epochDay,
+            data = HealthConnectDailyData(
+                nutritionTotalsByDate = mapOf(epochDay to DailyNutritionTotals(caloriesKcal = 1850.0))
+            )
+        )
+        assertNotNull(underEval)
+        assertEquals(1850.0, underEval!!.value, 0.01)
+        assertTrue(underEval.completed)
+
+        val overEval = HealthConnectEvaluator.evaluate(
+            habit = calorieCapHabit,
+            dateEpochDay = epochDay,
+            data = HealthConnectDailyData(
+                nutritionTotalsByDate = mapOf(epochDay to DailyNutritionTotals(caloriesKcal = 2450.0))
+            )
+        )
+        assertNotNull(overEval)
+        assertEquals(2450.0, overEval!!.value, 0.01)
+        assertFalse(overEval.completed)
+    }
+
+    @Test
+    fun workoutSubtypeFilteringAndLegacyWalkSessionEquivalence() {
+        val epochDay = date.toEpochDay()
+        val data = HealthConnectDailyData(
+            exerciseSessionsByDate = mapOf(
+                epochDay to listOf(
+                    ExerciseSessionSample(subtypes = setOf(WorkoutSubtype.YOGA), durationMinutes = 30.0),
+                    ExerciseSessionSample(subtypes = setOf(WorkoutSubtype.RUNNING), durationMinutes = 25.0),
+                    ExerciseSessionSample(subtypes = setOf(WorkoutSubtype.WALKING), durationMinutes = 20.0)
+                )
+            )
+        )
+
+        val yogaHabit = Habit(
+            id = 11L,
+            name = "Yoga",
+            type = HabitType.NUMERIC,
+            targetValue = 20.0,
+            unit = "min",
+            healthConnectMetric = HealthConnectMetric.WORKOUT,
+            healthConnectSubtype = WorkoutSubtype.YOGA.name
+        )
+        val yogaEval = HealthConnectEvaluator.evaluate(yogaHabit, epochDay, data)
+        assertNotNull(yogaEval)
+        assertEquals(30.0, yogaEval!!.value, 0.01)
+        assertTrue(yogaEval.completed)
+
+        val anyWorkoutHabit = Habit(
+            id = 12L,
+            name = "Move",
+            type = HabitType.NUMERIC,
+            targetValue = 60.0,
+            unit = "min",
+            healthConnectMetric = HealthConnectMetric.WORKOUT,
+            healthConnectSubtype = WorkoutSubtype.ANY.name
+        )
+        val anyEval = HealthConnectEvaluator.evaluate(anyWorkoutHabit, epochDay, data)
+        assertNotNull(anyEval)
+        assertEquals(75.0, anyEval!!.value, 0.01)
+        assertTrue(anyEval.completed)
+
+        val swimHabit = yogaHabit.copy(id = 13L, healthConnectSubtype = WorkoutSubtype.SWIMMING.name)
+        assertNull(HealthConnectEvaluator.evaluate(swimHabit, epochDay, data))
+
+        val walkWorkoutHabit = Habit(
+            id = 14L,
+            name = "Walk Workout",
+            type = HabitType.NUMERIC,
+            targetValue = 15.0,
+            unit = "min",
+            healthConnectMetric = HealthConnectMetric.WORKOUT,
+            healthConnectSubtype = WorkoutSubtype.WALKING.name
+        )
+        val legacyWalkHabit = walkWorkoutHabit.copy(
+            id = 15L,
+            healthConnectMetric = HealthConnectMetric.WALK_SESSION,
+            healthConnectSubtype = null
+        )
+        val walkEval = HealthConnectEvaluator.evaluate(walkWorkoutHabit, epochDay, data)!!
+        val legacyEval = HealthConnectEvaluator.evaluate(legacyWalkHabit, epochDay, data)!!
+        assertEquals(walkEval.value, legacyEval.value, 0.01)
+        assertEquals(walkEval.completed, legacyEval.completed)
+        assertEquals(20.0, legacyEval.value, 0.01)
+        assertTrue(legacyEval.completed)
+    }
+
+    @Test
+    fun mindfulnessSleepAndRemainingGenericMetricsEvaluateCorrectly() {
+        val merged = HealthConnectEvaluator.mergedDurationMillis(
+            listOf(0L to 100L, 50L to 150L, 200L to 250L)
+        )
+        assertEquals(200L, merged)
+
+        val epochDay = date.toEpochDay()
+        val data = HealthConnectDailyData(
+            mindfulnessMinutesByDate = mapOf(epochDay to 12.5),
+            sleepHoursByDate = mapOf(epochDay to 7.75),
+            nutritionLogCountByDate = mapOf(epochDay to 3),
+            nutritionTotalsByDate = mapOf(epochDay to DailyNutritionTotals(proteinGrams = 115.0)),
+            hydrationOzByDate = mapOf(epochDay to 72.0),
+            distanceMilesByDate = mapOf(epochDay to 3.45),
+            activeCaloriesKcalByDate = mapOf(epochDay to 450.0),
+            floorsClimbedByDate = mapOf(epochDay to 12.0),
+            bodyFatPercentByDate = mapOf(epochDay to 18.4),
+            restingHeartRateBpmByDate = mapOf(epochDay to 58.0),
+            bloodGlucoseByDate = mapOf(epochDay to DailyBloodGlucose(readingCount = 2, latestMgDl = 95.0))
+        )
+
+        val meditationYesNo = Habit(
+            id = 20L,
+            name = "Meditate",
+            type = HabitType.YES_NO,
+            healthConnectMetric = HealthConnectMetric.MINDFULNESS
+        )
+        val meditationEval = HealthConnectEvaluator.evaluate(meditationYesNo, epochDay, data)!!
+        assertEquals(1.0, meditationEval.value, 0.01)
+        assertTrue(meditationEval.completed)
+
+        val meditationNumeric = Habit(
+            id = 21L,
+            name = "Meditate 10m",
+            type = HabitType.NUMERIC,
+            targetValue = 10.0,
+            unit = "min",
+            healthConnectMetric = HealthConnectMetric.MINDFULNESS
+        )
+        val medNumEval = HealthConnectEvaluator.evaluate(meditationNumeric, epochDay, data)!!
+        assertEquals(12.5, medNumEval.value, 0.01)
+        assertTrue(medNumEval.completed)
+
+        val sleepHabit = Habit(
+            id = 22L,
+            name = "Sleep",
+            type = HabitType.NUMERIC,
+            targetValue = 7.5,
+            unit = "hrs",
+            healthConnectMetric = HealthConnectMetric.SLEEP
+        )
+        val sleepEval = HealthConnectEvaluator.evaluate(sleepHabit, epochDay, data)!!
+        assertEquals(7.75, sleepEval.value, 0.01)
+        assertTrue(sleepEval.completed)
+
+        val proteinHabit = Habit(
+            id = 23L,
+            name = "Protein",
+            type = HabitType.NUMERIC,
+            targetValue = 100.0,
+            unit = "g",
+            healthConnectMetric = HealthConnectMetric.NUTRITION,
+            healthConnectSubtype = NutritionSubtype.PROTEIN_G.name
+        )
+        assertTrue(HealthConnectEvaluator.evaluate(proteinHabit, epochDay, data)!!.completed)
+
+        val foodYesNo = Habit(
+            id = 24L,
+            name = "Log Food",
+            type = HabitType.YES_NO,
+            healthConnectMetric = HealthConnectMetric.NUTRITION,
+            healthConnectSubtype = NutritionSubtype.ANY_LOG.name
+        )
+        assertTrue(HealthConnectEvaluator.evaluate(foodYesNo, epochDay, data)!!.completed)
+
+        val hydrationHabit = Habit(
+            id = 25L,
+            name = "Water",
+            type = HabitType.NUMERIC,
+            targetValue = 64.0,
+            unit = "oz",
+            healthConnectMetric = HealthConnectMetric.HYDRATION
+        )
+        assertTrue(HealthConnectEvaluator.evaluate(hydrationHabit, epochDay, data)!!.completed)
+
+        val distanceHabit = Habit(
+            id = 26L,
+            name = "Distance",
+            type = HabitType.NUMERIC,
+            targetValue = 3.0,
+            unit = "mi",
+            healthConnectMetric = HealthConnectMetric.DISTANCE
+        )
+        assertTrue(HealthConnectEvaluator.evaluate(distanceHabit, epochDay, data)!!.completed)
+
+        val caloriesHabit = Habit(
+            id = 27L,
+            name = "Active Burn",
+            type = HabitType.NUMERIC,
+            targetValue = 400.0,
+            unit = "kcal",
+            healthConnectMetric = HealthConnectMetric.ACTIVE_CALORIES
+        )
+        assertTrue(HealthConnectEvaluator.evaluate(caloriesHabit, epochDay, data)!!.completed)
+
+        val floorsHabit = Habit(
+            id = 28L,
+            name = "Floors",
+            type = HabitType.NUMERIC,
+            targetValue = 10.0,
+            unit = "floors",
+            healthConnectMetric = HealthConnectMetric.FLOORS_CLIMBED
+        )
+        assertTrue(HealthConnectEvaluator.evaluate(floorsHabit, epochDay, data)!!.completed)
+
+        val bodyFatHabit = Habit(
+            id = 29L,
+            name = "Body Fat",
+            type = HabitType.NUMERIC,
+            targetValue = 20.0,
+            unit = "%",
+            healthConnectMetric = HealthConnectMetric.BODY_FAT,
+            comparisonMode = HabitComparisonMode.AT_MOST
+        )
+        assertTrue(HealthConnectEvaluator.evaluate(bodyFatHabit, epochDay, data)!!.completed)
+
+        val rhrHabit = Habit(
+            id = 30L,
+            name = "Resting HR",
+            type = HabitType.NUMERIC,
+            targetValue = 60.0,
+            unit = "bpm",
+            healthConnectMetric = HealthConnectMetric.RESTING_HEART_RATE,
+            comparisonMode = HabitComparisonMode.AT_MOST
+        )
+        assertTrue(HealthConnectEvaluator.evaluate(rhrHabit, epochDay, data)!!.completed)
+
+        val glucoseHabit = Habit(
+            id = 31L,
+            name = "Blood Glucose",
+            type = HabitType.NUMERIC,
+            targetValue = 100.0,
+            unit = "mg/dL",
+            healthConnectMetric = HealthConnectMetric.BLOOD_GLUCOSE,
+            comparisonMode = HabitComparisonMode.AT_MOST
+        )
+        val glucoseEval = HealthConnectEvaluator.evaluate(glucoseHabit, epochDay, data)!!
+        assertEquals(95.0, glucoseEval.value, 0.01)
+        assertTrue(glucoseEval.completed)
     }
 }

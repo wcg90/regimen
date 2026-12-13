@@ -6,12 +6,15 @@ import com.regimen.app.data.entity.MedLog
 import com.regimen.app.data.entity.MedSchedule
 import com.regimen.app.data.entity.Medication
 import com.regimen.app.data.model.DaysOfWeekMask
+import com.regimen.app.data.model.HabitComparisonMode
 import com.regimen.app.data.model.HabitFrequencyType
 import com.regimen.app.data.model.HabitLogSource
 import com.regimen.app.data.model.HabitType
 import com.regimen.app.data.model.HealthConnectMetric
 import com.regimen.app.data.model.MedLogStatus
+import com.regimen.app.data.model.NutritionSubtype
 import com.regimen.app.data.model.TimeBlock
+import com.regimen.app.data.model.WorkoutSubtype
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -229,6 +232,99 @@ class BackupPayloadTest {
         assertEquals(3, parsed.schemaVersion)
         assertEquals(1, parsed.habitLogs.size)
         assertEquals(false, parsed.habitLogs.single().skipped)
+    }
+
+    @Test
+    fun fromJsonSupportsSchemaVersion4BackupsWithDefaultComparisonModeAndNullSubtype() {
+        val v4Json = """
+            {
+              "schemaVersion": 4,
+              "exportedAt": 1797000000000,
+              "medications": [],
+              "schedules": [],
+              "logs": [],
+              "habits": [
+                {
+                  "id": 1,
+                  "name": "Steps",
+                  "type": "NUMERIC",
+                  "targetValue": 8000.0,
+                  "unit": "steps",
+                  "frequencyType": "DAILY",
+                  "frequencyTarget": 1,
+                  "healthConnectMetric": "STEPS",
+                  "sortOrder": 0,
+                  "isArchived": false,
+                  "createdAt": 1796000000000,
+                  "reminderTimeMinutes": 540
+                }
+              ],
+              "habitLogs": [
+                {
+                  "id": 10,
+                  "habitId": 1,
+                  "dateEpochDay": 20800,
+                  "value": 8500.0,
+                  "completed": true,
+                  "skipped": false,
+                  "source": "HEALTH_CONNECT",
+                  "updatedAt": 1797000000000
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = BackupPayload.fromJson(v4Json)
+        assertEquals(4, parsed.schemaVersion)
+        assertEquals(1, parsed.habits.size)
+        assertEquals(null, parsed.habits.single().healthConnectSubtype)
+        assertEquals(HabitComparisonMode.AT_LEAST, parsed.habits.single().comparisonMode)
+    }
+
+    @Test
+    fun roundTripV5PreservesSubtypesComparisonModeAndNewHealthConnectMetrics() {
+        val original = BackupData(
+            schemaVersion = 5,
+            exportedAt = 1_797_200_000_000L,
+            medications = emptyList(),
+            schedules = emptyList(),
+            logs = emptyList(),
+            habits = listOf(
+                Habit(
+                    id = 1L,
+                    name = "Meditate",
+                    type = HabitType.YES_NO,
+                    healthConnectMetric = HealthConnectMetric.MINDFULNESS,
+                    createdAt = 1_796_000_000_000L
+                ),
+                Habit(
+                    id = 2L,
+                    name = "Yoga",
+                    type = HabitType.NUMERIC,
+                    targetValue = 30.0,
+                    unit = "min",
+                    healthConnectMetric = HealthConnectMetric.WORKOUT,
+                    healthConnectSubtype = WorkoutSubtype.YOGA.name,
+                    createdAt = 1_796_000_000_000L
+                ),
+                Habit(
+                    id = 3L,
+                    name = "Calorie Budget",
+                    type = HabitType.NUMERIC,
+                    targetValue = 2200.0,
+                    unit = "kcal",
+                    healthConnectMetric = HealthConnectMetric.NUTRITION,
+                    healthConnectSubtype = NutritionSubtype.CALORIES_KCAL.name,
+                    comparisonMode = HabitComparisonMode.AT_MOST,
+                    createdAt = 1_796_000_000_000L
+                )
+            ),
+            habitLogs = emptyList()
+        )
+
+        val json = BackupPayload.toJson(original)
+        val parsed = BackupPayload.fromJson(json)
+        assertEquals(original, parsed)
     }
 
     @Test(expected = IllegalArgumentException::class)
