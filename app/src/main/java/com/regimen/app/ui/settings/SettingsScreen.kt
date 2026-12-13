@@ -62,8 +62,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.regimen.app.alarms.ReminderSettings
 import com.regimen.app.backup.AutoBackupSettings
 import com.regimen.app.backup.BackupManager
+import com.regimen.app.data.model.TimeBlock
 import com.regimen.app.healthconnect.HealthConnectPermissions
 import com.regimen.app.ui.meds.MedFormatters
 import com.regimen.app.ui.reports.ReportsViewModel
@@ -89,6 +91,7 @@ fun SettingsScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var pendingRestoreUri by remember { mutableStateOf<Uri?>(null) }
     var showAutoBackupTimePicker by remember { mutableStateOf(false) }
+    var editingDefaultBlock by remember { mutableStateOf<TimeBlock?>(null) }
     var showBackfillPicker by remember { mutableStateOf(false) }
     var testNotificationStatus by remember { mutableStateOf<String?>(null) }
     var isBatteryUnrestricted by remember {
@@ -334,6 +337,58 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
+                        HorizontalDivider()
+                        Text(
+                            text = "Snooze Duration",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            ReminderSettings.ALLOWED_SNOOZE_OPTIONS.forEach { minutes ->
+                                FilterChip(
+                                    selected = state.reminderSettings.snoozeMinutes == minutes,
+                                    onClick = { viewModel.setSnoozeMinutes(minutes) },
+                                    label = { Text("${minutes}m") }
+                                )
+                            }
+                        }
+                        Text(
+                            text = "Default Time Blocks",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            TimeBlock.entries.forEach { block ->
+                                val blockMinutes = state.reminderSettings.defaultMinutesFor(block)
+                                Surface(
+                                    onClick = { editingDefaultBlock = block },
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    shape = MaterialTheme.shapes.small,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = block.displayName,
+                                            style = MaterialTheme.typography.bodyLarge
+                                        )
+                                        Text(
+                                            text = MedFormatters.formatMinutesOfDay(blockMinutes),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         if (state.isHealthConnectSupported) {
                             HorizontalDivider()
                             PermissionRow(
@@ -436,6 +491,38 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+
+    editingDefaultBlock?.let { block ->
+        val initialMinutes = state.reminderSettings.defaultMinutesFor(block)
+        val pickerState = rememberTimePickerState(
+            initialHour = initialMinutes / 60,
+            initialMinute = initialMinutes % 60,
+            is24Hour = false
+        )
+        AlertDialog(
+            onDismissRequest = { editingDefaultBlock = null },
+            title = { Text("Default ${block.displayName} Time") },
+            text = { TimePicker(state = pickerState) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.setDefaultTimeBlockMinutes(
+                            block = block,
+                            timeMinutes = pickerState.hour * 60 + pickerState.minute
+                        )
+                        editingDefaultBlock = null
+                    }
+                ) {
+                    Text("Set Time")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingDefaultBlock = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 
     if (showAutoBackupTimePicker) {

@@ -1,5 +1,7 @@
 package com.regimen.app.alarms
 
+import com.regimen.app.data.model.TimeBlock
+
 object AlarmConstants {
     const val CHANNEL_ID_MED_REMINDERS = "regimen_med_reminders"
     const val MAX_NAG_COUNT = 4
@@ -15,6 +17,10 @@ object AlarmConstants {
     const val EXTRA_MED_ID = "extra_med_id"
     const val EXTRA_SCHEDULED_FOR = "extra_scheduled_for"
     const val EXTRA_NAG_COUNT = "extra_nag_count"
+    const val EXTRA_DATE_EPOCH_DAY = "extra_date_epoch_day"
+    const val EXTRA_TIME_BLOCK = "extra_time_block"
+    const val EXTRA_TIME_MINUTES = "extra_time_minutes"
+    const val EXTRA_SNOOZE_MINUTES = "extra_snooze_minutes"
 
     private const val STRIDE = 100
 
@@ -32,4 +38,36 @@ object AlarmConstants {
     fun snoozeActionRequestCode(scheduleId: Long): Int = (scheduleId.toInt() * STRIDE) + 81
 
     fun notificationId(scheduleId: Long): Int = 10_000 + scheduleId.toInt()
+
+    fun slotNotificationId(
+        dateEpochDay: Long,
+        timeBlock: TimeBlock,
+        timeMinutes: Int
+    ): Int {
+        val dayBucket = ((dateEpochDay % 366L) + 366L) % 366L
+        val safeMinutes = timeMinutes.coerceIn(0, 1439)
+        return 2_000_000 + ((dayBucket * 4L + timeBlock.ordinal) * 1440L + safeMinutes).toInt()
+    }
+
+    fun slotTakenActionRequestCode(slotNotificationId: Int): Int = slotNotificationId * 2
+
+    fun slotSnoozeActionRequestCode(slotNotificationId: Int): Int = slotNotificationId * 2 + 1
+
+    fun slotNagRequestCode(
+        timeBlock: TimeBlock,
+        timeMinutes: Int,
+        nagNumber: Int
+    ): Int {
+        require(nagNumber in 1..MAX_NAG_COUNT) { "nagNumber must be in 1..$MAX_NAG_COUNT" }
+        val safeMinutes = timeMinutes.coerceIn(0, 1439)
+        return 10_000_000 + ((timeBlock.ordinal * 1440 + safeMinutes) * 10) + nagNumber
+    }
+
+    fun slotSnoozeRequestCode(
+        timeBlock: TimeBlock,
+        timeMinutes: Int
+    ): Int {
+        val safeMinutes = timeMinutes.coerceIn(0, 1439)
+        return 10_000_000 + ((timeBlock.ordinal * 1440 + safeMinutes) * 10) + 9
+    }
 }

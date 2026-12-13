@@ -1,11 +1,15 @@
 package com.regimen.app.domain
 
+import com.regimen.app.data.entity.Habit
 import com.regimen.app.data.entity.HabitLog
+import com.regimen.app.data.model.HabitFrequencyType
+import com.regimen.app.data.model.HabitType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.ZoneId
 
 class HabitCalendarHelperTest {
 
@@ -63,5 +67,64 @@ class HabitCalendarHelperTest {
         val summary = HabitCalendarHelper.summarizeMonth(YearMonth.of(2026, 12), logs)
         assertEquals(2, summary.completedCount)
         assertEquals(1, summary.skippedCount)
+    }
+
+    @Test
+    fun summarizeDaysForMonthClassifiesAllDonePartialSkippedMissedAndNone() {
+        val utc = ZoneId.of("UTC")
+        val dec1 = LocalDate.of(2026, 12, 1)
+        val dec2 = LocalDate.of(2026, 12, 2)
+        val dec3 = LocalDate.of(2026, 12, 3)
+        val dec4 = LocalDate.of(2026, 12, 4)
+        val dec5 = LocalDate.of(2026, 12, 5) // Saturday -> weekday habit not expected
+        val dec6 = LocalDate.of(2026, 12, 6) // Future relative to today = Dec 5
+
+        val createdDec2 = dec2.atStartOfDay(utc).toInstant().toEpochMilli()
+        val dailyHabit = Habit(
+            id = 1L,
+            name = "Vitamins",
+            type = HabitType.YES_NO,
+            frequencyType = HabitFrequencyType.DAILY,
+            createdAt = createdDec2
+        )
+        val weekdayHabit = Habit(
+            id = 2L,
+            name = "Stretch",
+            type = HabitType.YES_NO,
+            frequencyType = HabitFrequencyType.WEEKDAYS,
+            createdAt = createdDec2
+        )
+
+        val logs = listOf(
+            // Dec 2: both done -> ALL_DONE
+            HabitLog(1L, 1L, dec2.toEpochDay(), 1.0, completed = true),
+            HabitLog(2L, 2L, dec2.toEpochDay(), 1.0, completed = true),
+            // Dec 3: one done, one missed -> PARTIAL
+            HabitLog(3L, 1L, dec3.toEpochDay(), 1.0, completed = true),
+            // Dec 4: both skipped -> SKIPPED
+            HabitLog(4L, 1L, dec4.toEpochDay(), 0.0, completed = false, skipped = true),
+            HabitLog(5L, 2L, dec4.toEpochDay(), 0.0, completed = false, skipped = true)
+            // Dec 5 (Saturday, today): only dailyHabit expected, not logged -> MISSED
+        )
+
+        val days = HabitCalendarHelper.summarizeDaysForMonth(
+            yearMonth = YearMonth.of(2026, 12),
+            habits = listOf(dailyHabit, weekdayHabit),
+            logs = logs,
+            today = dec5,
+            zoneId = utc
+        )
+
+        assertEquals(HabitDayStatus.NONE, days[dec1]?.status)
+        assertEquals(HabitDayStatus.ALL_DONE, days[dec2]?.status)
+        assertEquals(HabitDayStatus.PARTIAL, days[dec3]?.status)
+        assertEquals(HabitDayStatus.SKIPPED, days[dec4]?.status)
+        assertEquals(HabitDayStatus.MISSED, days[dec5]?.status)
+        assertEquals(HabitDayStatus.NONE, days[dec6]?.status)
+
+        val overall = HabitCalendarHelper.summarizeOverallMonth(days)
+        assertEquals(1, overall.allDoneDays)
+        assertEquals(1, overall.partialDays)
+        assertEquals(1, overall.skippedDays)
     }
 }

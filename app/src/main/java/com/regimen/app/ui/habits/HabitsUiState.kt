@@ -4,6 +4,7 @@ import com.regimen.app.data.entity.Habit
 import com.regimen.app.data.entity.HabitLog
 import com.regimen.app.data.model.HabitLogSource
 import com.regimen.app.domain.HabitStats
+import java.time.LocalDate
 
 data class HabitItemUi(
     val habit: Habit,
@@ -20,8 +21,11 @@ data class HabitItemUi(
 
 data class HabitsUiState(
     val dateLabel: String = "",
+    val selectedDate: LocalDate = LocalDate.now(),
+    val todayDate: LocalDate = LocalDate.now(),
     val activeHabits: List<HabitItemUi> = emptyList(),
     val archivedHabits: List<Habit> = emptyList(),
+    val allRecentLogs: List<HabitLog> = emptyList(),
     val completedTodayCount: Int = 0,
     val skippedTodayCount: Int = 0,
     val totalActiveCount: Int = 0,
@@ -29,4 +33,6 @@ data class HabitsUiState(
     val hasHealthConnectPermissions: Boolean = false,
     val isSyncingHealthConnect: Boolean = false,
     val healthConnectStatusMessage: String? = null
-)
+) {
+    val isViewingToday: Boolean get() = selectedDate == todayDate
+}

@@ -38,16 +38,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.regimen.app.alarms.ReminderSettings
 import com.regimen.app.data.entity.Habit
 import com.regimen.app.data.model.HabitFrequencyType
 import com.regimen.app.data.model.HabitType
 import com.regimen.app.data.model.HealthConnectMetric
+import com.regimen.app.ui.meds.KeepStyleTimeSelector
 import com.regimen.app.ui.meds.MedFormatters
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun HabitEditorDialog(
     initialHabit: Habit?,
+    reminderSettings: ReminderSettings = ReminderSettings(),
     onDismiss: () -> Unit,
     onSave: (Habit) -> Unit
 ) {
@@ -224,28 +227,17 @@ fun HabitEditorDialog(
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = { showTimePicker = true },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Rounded.Schedule, contentDescription = null)
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            reminderTimeMinutes?.let { MedFormatters.formatMinutesOfDay(it) }
-                                ?: "Anytime (optional)"
-                        )
-                    }
-                    if (reminderTimeMinutes != null) {
-                        IconButton(onClick = { reminderTimeMinutes = null }) {
-                            Icon(Icons.Rounded.Clear, contentDescription = "Clear target time")
-                        }
-                    }
-                }
+                KeepStyleTimeSelector(
+                    selectedLabel = reminderTimeMinutes?.let {
+                        MedFormatters.formatMinutesOfDay(it)
+                    } ?: "Anytime (No time)",
+                    reminderSettings = reminderSettings,
+                    allowAnytime = true,
+                    onSelectAnytime = { reminderTimeMinutes = null },
+                    onSelectBlockPreset = { _, mins -> reminderTimeMinutes = mins },
+                    onPickCustomTime = { showTimePicker = true },
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         },
         confirmButton = {
@@ -293,7 +285,7 @@ fun HabitEditorDialog(
     )
 
     if (showTimePicker) {
-        val initialMinutes = reminderTimeMinutes ?: (9 * 60)
+        val initialMinutes = reminderTimeMinutes ?: reminderSettings.morningTimeMinutes
         val pickerState = rememberTimePickerState(
             initialHour = initialMinutes / 60,
             initialMinute = initialMinutes % 60,

@@ -72,6 +72,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.regimen.app.alarms.ReminderSettings
 import com.regimen.app.data.entity.Medication
 import com.regimen.app.data.model.DaysOfWeekMask
 import com.regimen.app.data.model.TimeBlock
@@ -80,6 +81,7 @@ import com.regimen.app.data.model.TimeBlock
 @Composable
 fun MedsScreen(
     viewModel: MedsViewModel,
+    reminderSettings: ReminderSettings = ReminderSettings(),
     hasNotificationPermission: Boolean,
     onRequestNotificationPermission: () -> Unit,
     onRequestExactAlarmPermission: () -> Unit,
@@ -416,6 +418,7 @@ fun MedsScreen(
         MedicationEditorDialog(
             initialMedication = editingTarget?.medication,
             initialSchedules = editingTarget?.schedules.orEmpty(),
+            reminderSettings = reminderSettings,
             onDismiss = { showEditor = false },
             onSave = { med, schedules ->
                 viewModel.saveMedicationWithSchedules(med, schedules)

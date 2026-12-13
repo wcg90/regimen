@@ -37,6 +37,7 @@ class HabitsViewModel(
     )
     private val hcSyncingState = MutableStateFlow(false)
     private val hcStatusMessageState = MutableStateFlow<String?>(null)
+    private val selectedDateState = MutableStateFlow<LocalDate?>(null)
 
     private val currentDateFlow = flow {
         while (true) {
@@ -52,9 +53,8 @@ class HabitsViewModel(
     @OptIn(ExperimentalCoroutinesApi::class)
     val uiState: StateFlow<HabitsUiState> = currentDateFlow.flatMapLatest { today ->
         val zone = ZoneId.systemDefault()
-        val lookbackStartEpochDay = today.minusMonths(12).withDayOfMonth(1).toEpochDay()
-        val todayEpochDay = today.toEpochDay()
-        val dateLabel = today.format(DateTimeFormatter.ofPattern("EEEE, MMM d", Locale.getDefault()))
+        val earliestDate = today.minusMonths(12).withDayOfMonth(1)
+        val lookbackStartEpochDay = earliestDate.toEpochDay()
 
         val hcFlagsFlow = combine(
             hcSupportedState,
@@ -68,8 +68,18 @@ class HabitsViewModel(
         combine(
             repository.observeAllHabits(),
             repository.observeHabitLogsFrom(lookbackStartEpochDay),
-            hcFlagsFlow
-        ) { allHabits, logs, hcFlags ->
+            hcFlagsFlow,
+            selectedDateState
+        ) { allHabits, logs, hcFlags, selectedOverride ->
+            val activeDate = when {
+                selectedOverride == null -> today
+                selectedOverride.isAfter(today) -> today
+                selectedOverride.isBefore(earliestDate) -> earliestDate
+                else -> selectedOverride
+            }
+            val activeEpochDay = activeDate.toEpochDay()
+            val dateLabel = activeDate.format(DateTimeFormatter.ofPattern("EEEE, MMM d", Locale.getDefault()))
+
             val logsByHabit = logs.groupBy { it.habitId }
             val active = allHabits.filter { !it.isArchived }
             val archived = allHabits.filter { it.isArchived }
@@ -77,7 +87,7 @@ class HabitsViewModel(
             val activeItems = active
                 .map { habit ->
                     val habitLogs = logsByHabit[habit.id].orEmpty()
-                    val todayLog = habitLogs.firstOrNull { it.dateEpochDay == todayEpochDay }
+                    val selectedDayLog = habitLogs.firstOrNull { it.dateEpochDay == activeEpochDay }
                     val stats = HabitStatsCalculator.calculate(
                         habit = habit,
                         logs = habitLogs,
@@ -86,7 +96,7 @@ class HabitsViewModel(
                     )
                     HabitItemUi(
                         habit = habit,
-                        todayLog = todayLog,
+                        todayLog = selectedDayLog,
                         stats = stats,
                         logsByEpochDay = habitLogs.associateBy { it.dateEpochDay }
                     )
@@ -100,8 +110,11 @@ class HabitsViewModel(
 
             HabitsUiState(
                 dateLabel = dateLabel,
+                selectedDate = activeDate,
+                todayDate = today,
                 activeHabits = activeItems,
                 archivedHabits = archived,
+                allRecentLogs = logs,
                 completedTodayCount = activeItems.count { it.isCompletedToday },
                 skippedTodayCount = activeItems.count { it.isSkippedToday },
                 totalActiveCount = activeItems.size,
@@ -170,11 +183,31 @@ class HabitsViewModel(
         }
     }
 
+    fun selectDate(date: LocalDate) {
+        val today = LocalDate.now()
+        val earliest = today.minusMonths(12).withDayOfMonth(1)
+        val clamped = when {
+            date.isAfter(today) -> today
+            date.isBefore(earliest) -> earliest
+            else -> date
+        }
+        selectedDateState.value = if (clamped == today) null else clamped
+    }
+
+    fun stepSelectedDate(deltaDays: Long) {
+        selectDate(uiState.value.selectedDate.plusDays(deltaDays))
+    }
+
+    fun jumpToToday() {
+        selectedDateState.value = null
+    }
+
     fun toggleYesNo(habitId: Long) {
+        val targetEpochDay = uiState.value.selectedDate.toEpochDay()
         viewModelScope.launch {
             repository.toggleYesNoHabit(
                 habitId = habitId,
-                dateEpochDay = LocalDate.now().toEpochDay()
+                dateEpochDay = targetEpochDay
             )
         }
     }
@@ -185,10 +218,11 @@ class HabitsViewModel(
     }
 
     fun setNumericValue(habitId: Long, value: Double) {
+        val targetEpochDay = uiState.value.selectedDate.toEpochDay()
         viewModelScope.launch {
             repository.updateNumericHabitValue(
                 habitId = habitId,
-                dateEpochDay = LocalDate.now().toEpochDay(),
+                dateEpochDay = targetEpochDay,
                 newValue = value
             )
         }
@@ -219,19 +253,21 @@ class HabitsViewModel(
     }
 
     fun skipHabitToday(habitId: Long) {
+        val targetEpochDay = uiState.value.selectedDate.toEpochDay()
         viewModelScope.launch {
             repository.skipHabitForDate(
                 habitId = habitId,
-                dateEpochDay = LocalDate.now().toEpochDay()
+                dateEpochDay = targetEpochDay
             )
         }
     }
 
     fun unskipHabitToday(habitId: Long) {
+        val targetEpochDay = uiState.value.selectedDate.toEpochDay()
         viewModelScope.launch {
             repository.unskipHabitForDate(
                 habitId = habitId,
-                dateEpochDay = LocalDate.now().toEpochDay()
+                dateEpochDay = targetEpochDay
             )
         }
     }

@@ -10,6 +10,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
@@ -17,6 +18,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.regimen.app.AppContainer
+import com.regimen.app.alarms.ReminderSettings
 import com.regimen.app.ui.habits.HabitsScreen
 import com.regimen.app.ui.habits.HabitsViewModel
 import com.regimen.app.ui.meds.MedsScreen
@@ -42,6 +44,9 @@ fun RegimenApp(
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
     val isSettingsRoute = currentDestination?.route == SETTINGS_ROUTE
+    val reminderSettings by container.reminderPreferences.settingsFlow.collectAsStateWithLifecycle(
+        initialValue = ReminderSettings()
+    )
 
     val openSettings = {
         navController.navigate(SETTINGS_ROUTE) {
@@ -92,6 +97,7 @@ fun RegimenApp(
             composable(RegimenDestination.MEDS.route) {
                 MedsScreen(
                     viewModel = medsViewModel,
+                    reminderSettings = reminderSettings,
                     hasNotificationPermission = hasNotificationPermission,
                     onRequestNotificationPermission = onRequestNotificationPermission,
                     onRequestExactAlarmPermission = onRequestExactAlarmPermission,
@@ -101,6 +107,7 @@ fun RegimenApp(
             composable(RegimenDestination.HABITS.route) {
                 HabitsScreen(
                     viewModel = habitsViewModel,
+                    reminderSettings = reminderSettings,
                     onRequestHealthConnectPermissions = onRequestHealthConnectPermissions,
                     onOpenSettings = openSettings
                 )

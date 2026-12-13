@@ -7,6 +7,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.regimen.app.AppContainer
 import com.regimen.app.alarms.AlarmScheduler
+import com.regimen.app.alarms.ReminderPreferences
+import com.regimen.app.alarms.ReminderSettings
 import com.regimen.app.backup.AutoBackupPreferences
 import com.regimen.app.backup.AutoBackupSettings
 import com.regimen.app.backup.BackupManager
@@ -14,6 +16,7 @@ import com.regimen.app.backup.DailyAutoBackupPolicy
 import com.regimen.app.backup.DailyAutoBackupScheduler
 import com.regimen.app.data.RegimenDatabase
 import com.regimen.app.data.RegimenRepository
+import com.regimen.app.data.model.TimeBlock
 import com.regimen.app.domain.ComplianceReport
 import com.regimen.app.domain.ComplianceReportCalculator
 import com.regimen.app.domain.ReportWindow
@@ -52,6 +55,7 @@ data class ReportsUiState(
     val backfillStatusMessage: String? = null,
     val themeSettings: ThemeSettings = ThemeSettings(),
     val autoBackupSettings: AutoBackupSettings = AutoBackupSettings(),
+    val reminderSettings: ReminderSettings = ReminderSettings(),
     val isBusy: Boolean = false,
     val isAutoBackupRunning: Boolean = false,
     val statusMessage: String? = null
@@ -66,7 +70,8 @@ class ReportsViewModel(
     private val dailyAutoBackupScheduler: DailyAutoBackupScheduler,
     private val healthConnectSyncManager: HealthConnectHabitSyncManager,
     private val alarmScheduler: AlarmScheduler,
-    private val themePreferences: ThemePreferences
+    private val themePreferences: ThemePreferences,
+    private val reminderPreferences: ReminderPreferences
 ) : ViewModel() {
 
     private val selectedWindowState = MutableStateFlow(ReportWindow.DAYS_7)
@@ -142,8 +147,16 @@ class ReportsViewModel(
             repository.observeTotalLogCount(),
             themePreferences.settings,
             autoBackupPreferences.settingsFlow,
+            reminderPreferences.settingsFlow,
             flagsFlow
-        ) { snapshot, totalMedLogs, theme, autoBackup, flags ->
+        ) { values ->
+            val snapshot = values[0] as ReportDataSnapshot
+            val totalMedLogs = values[1] as Int
+            val theme = values[2] as ThemeSettings
+            val autoBackup = values[3] as AutoBackupSettings
+            val reminderSettings = values[4] as ReminderSettings
+            val flags = values[5] as ReportFlags
+
             val report = ComplianceReportCalculator.calculate(
                 window = flags.window,
                 medications = snapshot.medications,
@@ -168,6 +181,7 @@ class ReportsViewModel(
                 backfillStatusMessage = flags.hcFlags.backfillStatus,
                 themeSettings = theme,
                 autoBackupSettings = autoBackup,
+                reminderSettings = reminderSettings,
                 isBusy = flags.busy,
                 isAutoBackupRunning = flags.autoRunning,
                 statusMessage = flags.status
@@ -406,6 +420,18 @@ class ReportsViewModel(
         themePreferences.setDynamicColor(enabled)
     }
 
+    fun setSnoozeMinutes(minutes: Int) {
+        viewModelScope.launch {
+            reminderPreferences.setSnoozeMinutes(minutes)
+        }
+    }
+
+    fun setDefaultTimeBlockMinutes(block: TimeBlock, timeMinutes: Int) {
+        viewModelScope.launch {
+            reminderPreferences.setDefaultTimeForBlock(block, timeMinutes)
+        }
+    }
+
     private data class ReportDataSnapshot(
         val medications: List<com.regimen.app.data.entity.Medication>,
         val schedules: List<com.regimen.app.data.entity.MedSchedule>,
@@ -445,7 +471,8 @@ class ReportsViewModel(
                         dailyAutoBackupScheduler = container.dailyAutoBackupScheduler,
                         healthConnectSyncManager = container.healthConnectSyncManager,
                         alarmScheduler = container.alarmScheduler,
-                        themePreferences = container.themePreferences
+                        themePreferences = container.themePreferences,
+                        reminderPreferences = container.reminderPreferences
                     ) as T
                 }
             }

@@ -10,7 +10,10 @@ import com.regimen.app.data.entity.Medication
 import com.regimen.app.data.model.HabitLogSource
 import com.regimen.app.data.model.HabitType
 import com.regimen.app.data.model.MedLogStatus
+import com.regimen.app.data.model.TimeBlock
 import kotlinx.coroutines.flow.Flow
+import java.time.Instant
+import java.time.ZoneId
 
 class RegimenRepository(
     private val database: RegimenDatabase,
@@ -125,10 +128,13 @@ class RegimenRepository(
     ) {
         val (dayStart, dayEnd) = AlarmTimeCalculator.dayRangeMillis(scheduledFor)
         var shouldCancelNags = false
+        var affectedSlot: Triple<Long, TimeBlock, Int>? = null
 
         database.withTransaction {
             val schedule = scheduleDao.getById(scheduleId) ?: return@withTransaction
             val med = medicationDao.getById(schedule.medId) ?: return@withTransaction
+            val dateEpochDay = Instant.ofEpochMilli(scheduledFor).atZone(ZoneId.systemDefault()).toLocalDate().toEpochDay()
+            affectedSlot = Triple(dateEpochDay, schedule.timeBlock, schedule.timeMinutes)
             val existingLogs = logDao.getLogsForScheduleInRange(scheduleId, dayStart, dayEnd)
             val primary = existingLogs.firstOrNull()
             val extras = existingLogs.drop(1)
@@ -177,6 +183,9 @@ class RegimenRepository(
         if (shouldCancelNags) {
             alarmCoordinator.cancelPendingNagsAndSnooze(scheduleId)
         }
+        affectedSlot?.let { (epochDay, block, minutes) ->
+            alarmCoordinator.syncSlotNotification(database, epochDay, block, minutes)
+        }
         onDataChanged()
     }
 
@@ -187,10 +196,13 @@ class RegimenRepository(
     ): Boolean {
         val (dayStart, dayEnd) = AlarmTimeCalculator.dayRangeMillis(scheduledFor)
         var changed = false
+        var affectedSlot: Triple<Long, TimeBlock, Int>? = null
 
         database.withTransaction {
             val schedule = scheduleDao.getById(scheduleId) ?: return@withTransaction
             val med = medicationDao.getById(schedule.medId) ?: return@withTransaction
+            val dateEpochDay = Instant.ofEpochMilli(scheduledFor).atZone(ZoneId.systemDefault()).toLocalDate().toEpochDay()
+            affectedSlot = Triple(dateEpochDay, schedule.timeBlock, schedule.timeMinutes)
             val existingLogs = logDao.getLogsForScheduleInRange(scheduleId, dayStart, dayEnd)
             val primary = existingLogs.firstOrNull()
             val extras = existingLogs.drop(1)
@@ -234,6 +246,9 @@ class RegimenRepository(
         }
 
         alarmCoordinator.cancelPendingNagsAndSnooze(scheduleId)
+        affectedSlot?.let { (epochDay, block, minutes) ->
+            alarmCoordinator.syncSlotNotification(database, epochDay, block, minutes)
+        }
         if (changed) {
             onDataChanged()
         }
@@ -246,10 +261,13 @@ class RegimenRepository(
         nowMillis: Long = System.currentTimeMillis()
     ) {
         val (dayStart, dayEnd) = AlarmTimeCalculator.dayRangeMillis(scheduledFor)
+        var affectedSlot: Triple<Long, TimeBlock, Int>? = null
 
         database.withTransaction {
             val schedule = scheduleDao.getById(scheduleId) ?: return@withTransaction
             val med = medicationDao.getById(schedule.medId) ?: return@withTransaction
+            val dateEpochDay = Instant.ofEpochMilli(scheduledFor).atZone(ZoneId.systemDefault()).toLocalDate().toEpochDay()
+            affectedSlot = Triple(dateEpochDay, schedule.timeBlock, schedule.timeMinutes)
             val existingLogs = logDao.getLogsForScheduleInRange(scheduleId, dayStart, dayEnd)
             val primary = existingLogs.firstOrNull()
             val extras = existingLogs.drop(1)
@@ -292,6 +310,9 @@ class RegimenRepository(
         }
 
         alarmCoordinator.cancelPendingNagsAndSnooze(scheduleId)
+        affectedSlot?.let { (epochDay, block, minutes) ->
+            alarmCoordinator.syncSlotNotification(database, epochDay, block, minutes)
+        }
         onDataChanged()
     }
 
@@ -300,10 +321,16 @@ class RegimenRepository(
         scheduledFor: Long
     ) {
         val (dayStart, dayEnd) = AlarmTimeCalculator.dayRangeMillis(scheduledFor)
+        var affectedSlot: Triple<Long, TimeBlock, Int>? = null
 
         database.withTransaction {
             val existingLogs = logDao.getLogsForScheduleInRange(scheduleId, dayStart, dayEnd)
             if (existingLogs.isEmpty()) return@withTransaction
+            val schedule = scheduleDao.getById(scheduleId)
+            if (schedule != null) {
+                val dateEpochDay = Instant.ofEpochMilli(scheduledFor).atZone(ZoneId.systemDefault()).toLocalDate().toEpochDay()
+                affectedSlot = Triple(dateEpochDay, schedule.timeBlock, schedule.timeMinutes)
+            }
             val medId = existingLogs.first().medId
             val med = medicationDao.getById(medId)
             val restoredQty = cleanupExtraScheduleLogs(existingLogs)
@@ -311,6 +338,9 @@ class RegimenRepository(
                 val restored = (med.pillCount + restoredQty).coerceAtLeast(0.0)
                 medicationDao.updatePillCount(med.id, restored)
             }
+        }
+        affectedSlot?.let { (epochDay, block, minutes) ->
+            alarmCoordinator.syncSlotNotification(database, epochDay, block, minutes)
         }
         onDataChanged()
     }
@@ -321,12 +351,16 @@ class RegimenRepository(
     ) {
         if (doses.isEmpty()) return
         val resolvedScheduleIds = mutableListOf<Long>()
+        val affectedSlots = LinkedHashSet<Triple<Long, TimeBlock, Int>>()
+        val zone = ZoneId.systemDefault()
 
         database.withTransaction {
             for ((scheduleId, scheduledFor) in doses) {
                 val (dayStart, dayEnd) = AlarmTimeCalculator.dayRangeMillis(scheduledFor)
                 val schedule = scheduleDao.getById(scheduleId) ?: continue
                 val med = medicationDao.getById(schedule.medId) ?: continue
+                val dateEpochDay = Instant.ofEpochMilli(scheduledFor).atZone(zone).toLocalDate().toEpochDay()
+                affectedSlots.add(Triple(dateEpochDay, schedule.timeBlock, schedule.timeMinutes))
                 val existingLogs = logDao.getLogsForScheduleInRange(scheduleId, dayStart, dayEnd)
                 val primary = existingLogs.firstOrNull()
                 val extras = existingLogs.drop(1)
@@ -372,6 +406,9 @@ class RegimenRepository(
 
         for (scheduleId in resolvedScheduleIds) {
             alarmCoordinator.cancelPendingNagsAndSnooze(scheduleId)
+        }
+        for ((epochDay, block, minutes) in affectedSlots) {
+            alarmCoordinator.syncSlotNotification(database, epochDay, block, minutes)
         }
         onDataChanged()
     }

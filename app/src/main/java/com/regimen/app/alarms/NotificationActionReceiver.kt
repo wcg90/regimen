@@ -4,23 +4,31 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.regimen.app.RegimenApplication
+import com.regimen.app.data.model.TimeBlock
 import com.regimen.app.widget.RegimenWidgetUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 
 class NotificationActionReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
-        val scheduleId = intent.getLongExtra(AlarmConstants.EXTRA_SCHEDULE_ID, -1L)
-        if (scheduleId <= 0L) return
-
         val nowMillis = System.currentTimeMillis()
-        val medId = intent.getLongExtra(AlarmConstants.EXTRA_MED_ID, -1L)
+        val scheduleId = intent.getLongExtra(AlarmConstants.EXTRA_SCHEDULE_ID, -1L)
+        val timeBlockName = intent.getStringExtra(AlarmConstants.EXTRA_TIME_BLOCK)
+        val timeMinutes = intent.getIntExtra(AlarmConstants.EXTRA_TIME_MINUTES, -1)
+        val epochDayExtra = intent.getLongExtra(AlarmConstants.EXTRA_DATE_EPOCH_DAY, Long.MIN_VALUE)
         val scheduledFor = intent.getLongExtra(AlarmConstants.EXTRA_SCHEDULED_FOR, nowMillis)
         val nagCount = intent.getIntExtra(AlarmConstants.EXTRA_NAG_COUNT, 0)
+
+        if (scheduleId <= 0L && (timeBlockName == null || timeMinutes < 0)) {
+            return
+        }
 
         val pendingResult = goAsync()
         val app = context.applicationContext as RegimenApplication
@@ -28,32 +36,110 @@ class NotificationActionReceiver : BroadcastReceiver() {
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
                 val container = app.container
+                val db = container.database
+                val zone = ZoneId.systemDefault()
+
+                var slotBlock = timeBlockName?.let {
+                    runCatching { TimeBlock.valueOf(it) }.getOrNull()
+                }
+                var slotMinutes = timeMinutes
+                val date = if (epochDayExtra != Long.MIN_VALUE) {
+                    LocalDate.ofEpochDay(epochDayExtra)
+                } else {
+                    Instant.ofEpochMilli(scheduledFor).atZone(zone).toLocalDate()
+                }
+
+                if ((slotBlock == null || slotMinutes < 0) && scheduleId > 0L) {
+                    val schedule = db.medScheduleDao().getById(scheduleId)
+                    if (schedule != null) {
+                        slotBlock = schedule.timeBlock
+                        slotMinutes = schedule.timeMinutes
+                    }
+                }
+
                 when (action) {
                     AlarmConstants.ACTION_NOTIFICATION_TAKEN -> {
-                        val changed = container.repository.markScheduledDoseTaken(
-                            scheduleId = scheduleId,
-                            scheduledFor = scheduledFor,
-                            nowMillis = nowMillis
-                        )
-                        if (changed) {
+                        if (slotBlock != null && slotMinutes >= 0) {
+                            val dateEpochDay = date.toEpochDay()
+                            val dayStart = date.atStartOfDay(zone).toInstant().toEpochMilli()
+                            val dayEnd = date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+
+                            val medications = db.medicationDao().getAll()
+                            val schedules = db.medScheduleDao().getActiveSchedules()
+                            val dayLogs = db.medLogDao().getLogsInRange(dayStart, dayEnd)
+                            val pending = GroupedReminderResolver.findPendingSchedulesForSlot(
+                                medications = medications,
+                                schedules = schedules,
+                                dayLogs = dayLogs,
+                                date = date,
+                                timeBlock = slotBlock,
+                                timeMinutes = slotMinutes
+                            )
+                            val slotScheduledFor = AlarmTimeCalculator.scheduledForDateMillis(
+                                date = date,
+                                timeMinutes = slotMinutes,
+                                zoneId = zone
+                            )
+                            val targets = if (pending.isNotEmpty()) {
+                                pending.map { it.id to slotScheduledFor }
+                            } else if (scheduleId > 0L) {
+                                listOf(scheduleId to scheduledFor)
+                            } else {
+                                emptyList()
+                            }
+
+                            if (targets.isNotEmpty()) {
+                                container.repository.takeAllForTimeBlock(targets, nowMillis)
+                            }
+                            container.alarmScheduler.cancelSlotNagsAndSnooze(
+                                dateEpochDay = dateEpochDay,
+                                timeBlock = slotBlock,
+                                timeMinutes = slotMinutes
+                            )
                             RegimenWidgetUpdater.refreshAll(context)
+                        } else if (scheduleId > 0L) {
+                            val changed = container.repository.markScheduledDoseTaken(
+                                scheduleId = scheduleId,
+                                scheduledFor = scheduledFor,
+                                nowMillis = nowMillis
+                            )
+                            if (changed) {
+                                RegimenWidgetUpdater.refreshAll(context)
+                            }
                         }
                     }
+
                     AlarmConstants.ACTION_NOTIFICATION_SNOOZE -> {
-                        container.alarmScheduler.cancelPendingNagsAndSnooze(scheduleId)
-                        val resolvedMedId = if (medId > 0L) {
-                            medId
-                        } else {
-                            container.database.medScheduleDao().getById(scheduleId)?.medId ?: -1L
-                        }
-                        if (resolvedMedId > 0L) {
-                            container.alarmScheduler.scheduleSnoozeAlarm(
-                                scheduleId = scheduleId,
-                                medId = resolvedMedId,
+                        val snoozeMinutes = container.reminderPreferences.getSettings().snoozeMinutes
+                        val triggerAtMillis = nowMillis + (snoozeMinutes * 60_000L)
+
+                        if (slotBlock != null && slotMinutes >= 0) {
+                            val dateEpochDay = date.toEpochDay()
+                            container.alarmScheduler.cancelSlotNagsAndSnooze(
+                                dateEpochDay = dateEpochDay,
+                                timeBlock = slotBlock,
+                                timeMinutes = slotMinutes
+                            )
+                            container.alarmScheduler.scheduleSlotSnoozeAlarm(
+                                dateEpochDay = dateEpochDay,
+                                timeBlock = slotBlock,
+                                timeMinutes = slotMinutes,
                                 scheduledFor = scheduledFor,
                                 nagCount = nagCount,
-                                triggerAtMillis = nowMillis + (AlarmConstants.SNOOZE_MINUTES * 60_000L)
+                                triggerAtMillis = triggerAtMillis
                             )
+                        } else if (scheduleId > 0L) {
+                            container.alarmScheduler.cancelPendingNagsAndSnooze(scheduleId)
+                            val resolvedMedId = db.medScheduleDao().getById(scheduleId)?.medId ?: -1L
+                            if (resolvedMedId > 0L) {
+                                container.alarmScheduler.scheduleSnoozeAlarm(
+                                    scheduleId = scheduleId,
+                                    medId = resolvedMedId,
+                                    scheduledFor = scheduledFor,
+                                    nagCount = nagCount,
+                                    triggerAtMillis = triggerAtMillis
+                                )
+                            }
                         }
                     }
                 }

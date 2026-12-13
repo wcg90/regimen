@@ -18,7 +18,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.LocalFireDepartment
@@ -59,16 +62,19 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.regimen.app.alarms.ReminderSettings
 import com.regimen.app.data.entity.Habit
 import com.regimen.app.data.model.HabitFrequencyType
 import com.regimen.app.data.model.HabitType
 import com.regimen.app.data.model.HealthConnectMetric
 import com.regimen.app.ui.meds.MedFormatters
+import java.time.LocalDate
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun HabitsScreen(
     viewModel: HabitsViewModel,
+    reminderSettings: ReminderSettings = ReminderSettings(),
     onRequestHealthConnectPermissions: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
@@ -80,6 +86,7 @@ fun HabitsScreen(
     var detailHabitId by remember { mutableStateOf<Long?>(null) }
     var numericInputTarget by remember { mutableStateOf<HabitItemUi?>(null) }
     var showArchivedDialog by remember { mutableStateOf(false) }
+    var showDateCalendarSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         viewModel.syncOnTabOpened()
@@ -148,11 +155,29 @@ fun HabitsScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            item(key = "habits_date_switcher") {
+                val earliestDate = remember(state.todayDate) {
+                    state.todayDate.minusMonths(12).withDayOfMonth(1)
+                }
+                HabitsDateSwitcherRow(
+                    selectedDate = state.selectedDate,
+                    today = state.todayDate,
+                    dateLabel = state.dateLabel,
+                    canGoBack = state.selectedDate > earliestDate,
+                    canGoForward = !state.isViewingToday,
+                    onPreviousDay = { viewModel.stepSelectedDate(-1) },
+                    onNextDay = { viewModel.stepSelectedDate(1) },
+                    onOpenCalendar = { showDateCalendarSheet = true },
+                    onJumpToToday = { viewModel.jumpToToday() }
+                )
+            }
+
             item(key = "habits_summary_header") {
                 HabitsSummaryCard(
                     completedToday = state.completedTodayCount,
                     skippedToday = state.skippedTodayCount,
                     totalActive = state.totalActiveCount,
+                    isViewingToday = state.isViewingToday,
                     isHealthConnectSupported = state.isHealthConnectSupported,
                     hasPermissions = state.hasHealthConnectPermissions,
                     isSyncing = state.isSyncingHealthConnect,
@@ -193,6 +218,7 @@ fun HabitsScreen(
     if (showEditor) {
         HabitEditorDialog(
             initialHabit = editingHabit,
+            reminderSettings = reminderSettings,
             onDismiss = { showEditor = false },
             onSave = { habit ->
                 viewModel.saveHabit(habit)
@@ -201,9 +227,22 @@ fun HabitsScreen(
         )
     }
 
+    if (showDateCalendarSheet) {
+        HabitsCalendarPickerSheet(
+            selectedDate = state.selectedDate,
+            today = state.todayDate,
+            habits = state.activeHabits.map { it.habit } + state.archivedHabits,
+            logs = state.allRecentLogs,
+            onSelectDate = { date -> viewModel.selectDate(date) },
+            onJumpToToday = { viewModel.jumpToToday() },
+            onDismiss = { showDateCalendarSheet = false }
+        )
+    }
+
     detailItem?.let { item ->
         HabitDetailSheet(
             item = item,
+            initialDate = state.selectedDate,
             onDismiss = { detailHabitId = null },
             onMarkDateDone = { epochDay ->
                 viewModel.markHabitCompletedOnDate(item.habit.id, epochDay)
@@ -254,12 +293,77 @@ fun HabitsScreen(
     }
 }
 
+@Composable
+private fun HabitsDateSwitcherRow(
+    selectedDate: LocalDate,
+    today: LocalDate,
+    dateLabel: String,
+    canGoBack: Boolean,
+    canGoForward: Boolean,
+    onPreviousDay: () -> Unit,
+    onNextDay: () -> Unit,
+    onOpenCalendar: () -> Unit,
+    onJumpToToday: () -> Unit
+) {
+    val label = when (selectedDate) {
+        today -> "Today • $dateLabel"
+        today.minusDays(1) -> "Yesterday • $dateLabel"
+        else -> dateLabel
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        IconButton(onClick = onPreviousDay, enabled = canGoBack) {
+            Icon(Icons.Rounded.ChevronLeft, contentDescription = "Previous day")
+        }
+
+        Surface(
+            onClick = onOpenCalendar,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = MaterialTheme.shapes.large,
+            modifier = Modifier.weight(1f)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.CalendarMonth,
+                    contentDescription = "Open calendar",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.titleSmall
+                )
+            }
+        }
+
+        IconButton(onClick = onNextDay, enabled = canGoForward) {
+            Icon(Icons.Rounded.ChevronRight, contentDescription = "Next day")
+        }
+
+        if (selectedDate != today) {
+            TextButton(onClick = onJumpToToday) {
+                Text("Today")
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HabitsSummaryCard(
     completedToday: Int,
     skippedToday: Int,
     totalActive: Int,
+    isViewingToday: Boolean,
     isHealthConnectSupported: Boolean,
     hasPermissions: Boolean,
     isSyncing: Boolean,
@@ -290,7 +394,7 @@ private fun HabitsSummaryCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Today's Habits",
+                    text = if (isViewingToday) "Today's Habits" else "Day's Habits",
                     style = MaterialTheme.typography.titleMedium
                 )
                 val summaryText = when {

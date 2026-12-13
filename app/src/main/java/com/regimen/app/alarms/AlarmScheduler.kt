@@ -8,10 +8,14 @@ import android.os.Build
 import com.regimen.app.data.RegimenDatabase
 import com.regimen.app.data.ScheduleAlarmCoordinator
 import com.regimen.app.data.entity.MedSchedule
+import com.regimen.app.data.model.TimeBlock
+import java.time.LocalDate
+import java.time.ZoneId
 import java.time.ZonedDateTime
 
 class AlarmScheduler(
-    private val context: Context
+    private val context: Context,
+    private val reminderPreferences: ReminderPreferences = ReminderPreferences(context)
 ) : ScheduleAlarmCoordinator {
 
     private val alarmManager: AlarmManager =
@@ -77,6 +81,110 @@ class AlarmScheduler(
             nagCount = nagCount
         )
         scheduleExact(triggerAtMillis, pendingIntent)
+    }
+
+    fun scheduleSlotNagAlarm(
+        dateEpochDay: Long,
+        timeBlock: TimeBlock,
+        timeMinutes: Int,
+        scheduledFor: Long,
+        nagNumber: Int,
+        triggerAtMillis: Long
+    ) {
+        if (nagNumber !in 1..AlarmConstants.MAX_NAG_COUNT) return
+        val pendingIntent = buildSlotReceiverPendingIntent(
+            action = AlarmConstants.ACTION_NAG_ALARM,
+            requestCode = AlarmConstants.slotNagRequestCode(timeBlock, timeMinutes, nagNumber),
+            dateEpochDay = dateEpochDay,
+            timeBlock = timeBlock,
+            timeMinutes = timeMinutes,
+            scheduledFor = scheduledFor,
+            nagCount = nagNumber
+        )
+        scheduleExact(triggerAtMillis, pendingIntent)
+    }
+
+    fun scheduleSlotSnoozeAlarm(
+        dateEpochDay: Long,
+        timeBlock: TimeBlock,
+        timeMinutes: Int,
+        scheduledFor: Long,
+        nagCount: Int,
+        triggerAtMillis: Long
+    ) {
+        val pendingIntent = buildSlotReceiverPendingIntent(
+            action = AlarmConstants.ACTION_SNOOZE_ALARM,
+            requestCode = AlarmConstants.slotSnoozeRequestCode(timeBlock, timeMinutes),
+            dateEpochDay = dateEpochDay,
+            timeBlock = timeBlock,
+            timeMinutes = timeMinutes,
+            scheduledFor = scheduledFor,
+            nagCount = nagCount
+        )
+        scheduleExact(triggerAtMillis, pendingIntent)
+    }
+
+    fun cancelSlotNagsAndSnooze(
+        dateEpochDay: Long,
+        timeBlock: TimeBlock,
+        timeMinutes: Int
+    ) {
+        for (nagNumber in 1..AlarmConstants.MAX_NAG_COUNT) {
+            cancelPendingIntent(
+                action = AlarmConstants.ACTION_NAG_ALARM,
+                requestCode = AlarmConstants.slotNagRequestCode(timeBlock, timeMinutes, nagNumber)
+            )
+        }
+        cancelPendingIntent(
+            action = AlarmConstants.ACTION_SNOOZE_ALARM,
+            requestCode = AlarmConstants.slotSnoozeRequestCode(timeBlock, timeMinutes)
+        )
+        NotificationHelper.dismissSlotNotification(context, dateEpochDay, timeBlock, timeMinutes)
+    }
+
+    override suspend fun syncSlotNotification(
+        database: RegimenDatabase,
+        dateEpochDay: Long,
+        timeBlock: TimeBlock,
+        timeMinutes: Int
+    ) {
+        val zone = ZoneId.systemDefault()
+        val date = LocalDate.ofEpochDay(dateEpochDay)
+        val dayStart = date.atStartOfDay(zone).toInstant().toEpochMilli()
+        val dayEnd = date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+
+        val medications = database.medicationDao().getAll()
+        val schedules = database.medScheduleDao().getActiveSchedules()
+        val dayLogs = database.medLogDao().getLogsInRange(dayStart, dayEnd)
+
+        val pending = GroupedReminderResolver.findPendingSchedulesForSlot(
+            medications = medications,
+            schedules = schedules,
+            dayLogs = dayLogs,
+            date = date,
+            timeBlock = timeBlock,
+            timeMinutes = timeMinutes
+        )
+
+        val slotId = AlarmConstants.slotNotificationId(dateEpochDay, timeBlock, timeMinutes)
+        if (pending.isEmpty()) {
+            cancelSlotNagsAndSnooze(dateEpochDay, timeBlock, timeMinutes)
+        } else if (NotificationHelper.isNotificationActive(context, slotId)) {
+            val snoozeMinutes = reminderPreferences.getSettings().snoozeMinutes
+            val scheduledFor = AlarmTimeCalculator.scheduledForDateMillis(date, timeMinutes, zone)
+            NotificationHelper.showGroupedMedicationReminder(
+                context = context,
+                dateEpochDay = dateEpochDay,
+                timeBlock = timeBlock,
+                timeMinutes = timeMinutes,
+                scheduledFor = scheduledFor,
+                pendingCount = pending.size,
+                nagCount = 0,
+                isSnoozed = false,
+                snoozeMinutes = snoozeMinutes,
+                onlyAlertOnce = true
+            )
+        }
     }
 
     override fun cancelPendingNagsAndSnooze(scheduleId: Long) {
@@ -151,6 +259,31 @@ class AlarmScheduler(
             this.action = action
             putExtra(AlarmConstants.EXTRA_SCHEDULE_ID, scheduleId)
             putExtra(AlarmConstants.EXTRA_MED_ID, medId)
+            putExtra(AlarmConstants.EXTRA_SCHEDULED_FOR, scheduledFor)
+            putExtra(AlarmConstants.EXTRA_NAG_COUNT, nagCount)
+        }
+        return PendingIntent.getBroadcast(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun buildSlotReceiverPendingIntent(
+        action: String,
+        requestCode: Int,
+        dateEpochDay: Long,
+        timeBlock: TimeBlock,
+        timeMinutes: Int,
+        scheduledFor: Long,
+        nagCount: Int
+    ): PendingIntent {
+        val intent = Intent(context, MedAlarmReceiver::class.java).apply {
+            this.action = action
+            putExtra(AlarmConstants.EXTRA_DATE_EPOCH_DAY, dateEpochDay)
+            putExtra(AlarmConstants.EXTRA_TIME_BLOCK, timeBlock.name)
+            putExtra(AlarmConstants.EXTRA_TIME_MINUTES, timeMinutes)
             putExtra(AlarmConstants.EXTRA_SCHEDULED_FOR, scheduledFor)
             putExtra(AlarmConstants.EXTRA_NAG_COUNT, nagCount)
         }

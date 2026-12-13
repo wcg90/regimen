@@ -44,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.regimen.app.alarms.ReminderSettings
 import com.regimen.app.data.entity.MedSchedule
 import com.regimen.app.data.entity.Medication
 import com.regimen.app.data.model.DaysOfWeekMask
@@ -52,7 +53,7 @@ import com.regimen.app.data.model.TimeBlock
 private data class ScheduleDraft(
     val id: Long = 0L,
     val timeBlock: TimeBlock = TimeBlock.MORNING,
-    val timeMinutes: Int = TimeBlock.MORNING.defaultTimeMinutes,
+    val timeMinutes: Int = ReminderSettings.DEFAULT_MORNING_MINUTES,
     val daysOfWeekMask: Int = DaysOfWeekMask.ALL_DAYS,
     val nagIntervalMinutes: Int = 10
 )
@@ -62,6 +63,7 @@ private data class ScheduleDraft(
 fun MedicationEditorDialog(
     initialMedication: Medication?,
     initialSchedules: List<MedSchedule>,
+    reminderSettings: ReminderSettings = ReminderSettings(),
     onDismiss: () -> Unit,
     onSave: (Medication, List<MedSchedule>) -> Unit
 ) {
@@ -97,7 +99,7 @@ fun MedicationEditorDialog(
                     }
                 )
             } else if (initialMedication == null || !initialMedication.isPrn) {
-                add(ScheduleDraft())
+                add(ScheduleDraft(timeMinutes = reminderSettings.morningTimeMinutes))
             }
         }
     }
@@ -222,7 +224,9 @@ fun MedicationEditorDialog(
                         onCheckedChange = { checked ->
                             isPrn = checked
                             if (!checked && scheduleDrafts.isEmpty()) {
-                                scheduleDrafts.add(ScheduleDraft())
+                                scheduleDrafts.add(
+                                    ScheduleDraft(timeMinutes = reminderSettings.morningTimeMinutes)
+                                )
                             }
                         }
                     )
@@ -271,7 +275,7 @@ fun MedicationEditorDialog(
                                 scheduleDrafts.add(
                                     ScheduleDraft(
                                         timeBlock = nextBlock,
-                                        timeMinutes = nextBlock.defaultTimeMinutes
+                                        timeMinutes = reminderSettings.defaultMinutesFor(nextBlock)
                                     )
                                 )
                             }
@@ -285,6 +289,7 @@ fun MedicationEditorDialog(
                     scheduleDrafts.forEachIndexed { index, draft ->
                         ScheduleDraftCard(
                             draft = draft,
+                            reminderSettings = reminderSettings,
                             canRemove = scheduleDrafts.size > 1,
                             onUpdate = { updated -> scheduleDrafts[index] = updated },
                             onPickTime = { editingTimeIndex = index },
@@ -354,7 +359,11 @@ fun MedicationEditorDialog(
                 TextButton(
                     onClick = {
                         val minutes = pickerState.hour * 60 + pickerState.minute
-                        scheduleDrafts[editingTimeIndex] = target.copy(timeMinutes = minutes)
+                        val derivedBlock = reminderSettings.deriveTimeBlock(minutes)
+                        scheduleDrafts[editingTimeIndex] = target.copy(
+                            timeBlock = derivedBlock,
+                            timeMinutes = minutes
+                        )
                         editingTimeIndex = -1
                     }
                 ) {
@@ -374,6 +383,7 @@ fun MedicationEditorDialog(
 @Composable
 private fun ScheduleDraftCard(
     draft: ScheduleDraft,
+    reminderSettings: ReminderSettings,
     canRemove: Boolean,
     onUpdate: (ScheduleDraft) -> Unit,
     onPickTime: () -> Unit,
@@ -389,11 +399,16 @@ private fun ScheduleDraftCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                OutlinedButton(onClick = onPickTime) {
-                    Icon(Icons.Rounded.Schedule, contentDescription = null)
-                    Spacer(Modifier.width(6.dp))
-                    Text(MedFormatters.formatMinutesOfDay(draft.timeMinutes))
-                }
+                KeepStyleTimeSelector(
+                    selectedLabel = "${draft.timeBlock.displayName} • ${MedFormatters.formatMinutesOfDay(draft.timeMinutes)}",
+                    reminderSettings = reminderSettings,
+                    allowAnytime = false,
+                    onSelectBlockPreset = { block, mins ->
+                        onUpdate(draft.copy(timeBlock = block, timeMinutes = mins))
+                    },
+                    onPickCustomTime = onPickTime,
+                    modifier = Modifier.weight(1f)
+                )
                 if (canRemove) {
                     IconButton(onClick = onRemove) {
                         Icon(
@@ -413,10 +428,12 @@ private fun ScheduleDraftCard(
                     FilterChip(
                         selected = draft.timeBlock == block,
                         onClick = {
+                            val currentDefault = reminderSettings.defaultMinutesFor(draft.timeBlock)
                             val updatedTime = if (draft.id == 0L &&
-                                draft.timeMinutes == draft.timeBlock.defaultTimeMinutes
+                                (draft.timeMinutes == currentDefault ||
+                                    draft.timeMinutes == draft.timeBlock.defaultTimeMinutes)
                             ) {
-                                block.defaultTimeMinutes
+                                reminderSettings.defaultMinutesFor(block)
                             } else {
                                 draft.timeMinutes
                             }

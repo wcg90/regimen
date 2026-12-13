@@ -74,6 +74,7 @@ import java.util.Locale
 @Composable
 fun HabitDetailSheet(
     item: HabitItemUi,
+    initialDate: LocalDate = LocalDate.now(),
     onDismiss: () -> Unit,
     onMarkDateDone: (Long) -> Unit,
     onSkipDate: (Long) -> Unit,
@@ -91,8 +92,10 @@ fun HabitDetailSheet(
     val currentMonth = remember(today) { YearMonth.from(today) }
     val earliestMonth = remember(currentMonth) { currentMonth.minusMonths(12) }
 
-    var displayedMonth by remember(habit.id) { mutableStateOf(currentMonth) }
-    var selectedDate by remember(habit.id) { mutableStateOf(today) }
+    var displayedMonth by remember(habit.id, initialDate) {
+        mutableStateOf(YearMonth.from(initialDate))
+    }
+    var selectedDate by remember(habit.id, initialDate) { mutableStateOf(initialDate) }
     var showNumericDateDialog by remember(habit.id) { mutableStateOf(false) }
 
     ModalBottomSheet(

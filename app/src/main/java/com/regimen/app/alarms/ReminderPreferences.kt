@@ -1,0 +1,107 @@
+package com.regimen.app.alarms
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.regimen.app.data.model.TimeBlock
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+
+private val Context.reminderDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "regimen_reminder_prefs"
+)
+
+data class ReminderSettings(
+    val snoozeMinutes: Int = DEFAULT_SNOOZE_MINUTES,
+    val morningTimeMinutes: Int = DEFAULT_MORNING_MINUTES,
+    val afternoonTimeMinutes: Int = DEFAULT_AFTERNOON_MINUTES,
+    val eveningTimeMinutes: Int = DEFAULT_EVENING_MINUTES,
+    val bedtimeTimeMinutes: Int = DEFAULT_BEDTIME_MINUTES
+) {
+    fun defaultMinutesFor(block: TimeBlock): Int = when (block) {
+        TimeBlock.MORNING -> morningTimeMinutes
+        TimeBlock.AFTERNOON -> afternoonTimeMinutes
+        TimeBlock.EVENING -> eveningTimeMinutes
+        TimeBlock.BEDTIME -> bedtimeTimeMinutes
+    }
+
+    fun deriveTimeBlock(timeMinutes: Int): TimeBlock {
+        val safe = timeMinutes.coerceIn(0, 1439)
+        return when {
+            safe < 12 * 60 -> TimeBlock.MORNING
+            safe < 17 * 60 -> TimeBlock.AFTERNOON
+            safe < 21 * 60 -> TimeBlock.EVENING
+            else -> TimeBlock.BEDTIME
+        }
+    }
+
+    companion object {
+        const val DEFAULT_SNOOZE_MINUTES = 15
+        const val DEFAULT_MORNING_MINUTES = 8 * 60 + 30   // 8:30 AM (510)
+        const val DEFAULT_AFTERNOON_MINUTES = 13 * 60     // 1:00 PM (780)
+        const val DEFAULT_EVENING_MINUTES = 18 * 60       // 6:00 PM (1080)
+        const val DEFAULT_BEDTIME_MINUTES = 22 * 60       // 10:00 PM (1320)
+
+        val ALLOWED_SNOOZE_OPTIONS: List<Int> = listOf(5, 10, 15, 30, 60)
+
+        fun sanitizeSnoozeMinutes(minutes: Int?): Int {
+            return if (minutes != null && minutes in ALLOWED_SNOOZE_OPTIONS) {
+                minutes
+            } else {
+                DEFAULT_SNOOZE_MINUTES
+            }
+        }
+    }
+}
+
+class ReminderPreferences(context: Context) {
+    private val dataStore = context.applicationContext.reminderDataStore
+
+    val settingsFlow: Flow<ReminderSettings> = dataStore.data.map { prefs ->
+        ReminderSettings(
+            snoozeMinutes = ReminderSettings.sanitizeSnoozeMinutes(prefs[KEY_SNOOZE_MINUTES]),
+            morningTimeMinutes = (prefs[KEY_MORNING_MINUTES] ?: ReminderSettings.DEFAULT_MORNING_MINUTES)
+                .coerceIn(0, 1439),
+            afternoonTimeMinutes = (prefs[KEY_AFTERNOON_MINUTES] ?: ReminderSettings.DEFAULT_AFTERNOON_MINUTES)
+                .coerceIn(0, 1439),
+            eveningTimeMinutes = (prefs[KEY_EVENING_MINUTES] ?: ReminderSettings.DEFAULT_EVENING_MINUTES)
+                .coerceIn(0, 1439),
+            bedtimeTimeMinutes = (prefs[KEY_BEDTIME_MINUTES] ?: ReminderSettings.DEFAULT_BEDTIME_MINUTES)
+                .coerceIn(0, 1439)
+        )
+    }
+
+    suspend fun getSettings(): ReminderSettings = settingsFlow.first()
+
+    suspend fun setSnoozeMinutes(minutes: Int) {
+        val sanitized = ReminderSettings.sanitizeSnoozeMinutes(minutes)
+        dataStore.edit { prefs ->
+            prefs[KEY_SNOOZE_MINUTES] = sanitized
+        }
+    }
+
+    suspend fun setDefaultTimeForBlock(block: TimeBlock, timeMinutes: Int) {
+        val safeMinutes = timeMinutes.coerceIn(0, 1439)
+        val key = when (block) {
+            TimeBlock.MORNING -> KEY_MORNING_MINUTES
+            TimeBlock.AFTERNOON -> KEY_AFTERNOON_MINUTES
+            TimeBlock.EVENING -> KEY_EVENING_MINUTES
+            TimeBlock.BEDTIME -> KEY_BEDTIME_MINUTES
+        }
+        dataStore.edit { prefs ->
+            prefs[key] = safeMinutes
+        }
+    }
+
+    companion object {
+        private val KEY_SNOOZE_MINUTES = intPreferencesKey("snooze_minutes")
+        private val KEY_MORNING_MINUTES = intPreferencesKey("morning_time_minutes")
+        private val KEY_AFTERNOON_MINUTES = intPreferencesKey("afternoon_time_minutes")
+        private val KEY_EVENING_MINUTES = intPreferencesKey("evening_time_minutes")
+        private val KEY_BEDTIME_MINUTES = intPreferencesKey("bedtime_time_minutes")
+    }
+}

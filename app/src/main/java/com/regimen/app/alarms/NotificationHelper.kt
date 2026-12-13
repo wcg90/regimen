@@ -15,6 +15,7 @@ import com.regimen.app.MainActivity
 import com.regimen.app.R
 import com.regimen.app.data.entity.MedSchedule
 import com.regimen.app.data.entity.Medication
+import com.regimen.app.data.model.TimeBlock
 
 object NotificationHelper {
 
@@ -41,6 +42,105 @@ object NotificationHelper {
             context,
             Manifest.permission.POST_NOTIFICATIONS
         ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun isNotificationActive(context: Context, notificationId: Int): Boolean {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+        return manager.activeNotifications.any { it.id == notificationId }
+    }
+
+    fun showGroupedMedicationReminder(
+        context: Context,
+        dateEpochDay: Long,
+        timeBlock: TimeBlock,
+        timeMinutes: Int,
+        scheduledFor: Long,
+        pendingCount: Int,
+        nagCount: Int,
+        isSnoozed: Boolean,
+        snoozeMinutes: Int,
+        onlyAlertOnce: Boolean
+    ) {
+        ensureChannel(context)
+        if (!hasNotificationPermission(context)) return
+
+        val slotId = AlarmConstants.slotNotificationId(dateEpochDay, timeBlock, timeMinutes)
+        val copy = GroupedReminderFormatter.format(
+            timeBlock = timeBlock,
+            pendingCount = pendingCount,
+            nagCount = nagCount,
+            isSnoozed = isSnoozed,
+            snoozeMinutes = snoozeMinutes
+        )
+
+        val contentIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val contentPendingIntent = PendingIntent.getActivity(
+            context,
+            slotId,
+            contentIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val takenIntent = Intent(context, NotificationActionReceiver::class.java).apply {
+            action = AlarmConstants.ACTION_NOTIFICATION_TAKEN
+            putExtra(AlarmConstants.EXTRA_DATE_EPOCH_DAY, dateEpochDay)
+            putExtra(AlarmConstants.EXTRA_TIME_BLOCK, timeBlock.name)
+            putExtra(AlarmConstants.EXTRA_TIME_MINUTES, timeMinutes)
+            putExtra(AlarmConstants.EXTRA_SCHEDULED_FOR, scheduledFor)
+        }
+        val takenPendingIntent = PendingIntent.getBroadcast(
+            context,
+            AlarmConstants.slotTakenActionRequestCode(slotId),
+            takenIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val snoozeIntent = Intent(context, NotificationActionReceiver::class.java).apply {
+            action = AlarmConstants.ACTION_NOTIFICATION_SNOOZE
+            putExtra(AlarmConstants.EXTRA_DATE_EPOCH_DAY, dateEpochDay)
+            putExtra(AlarmConstants.EXTRA_TIME_BLOCK, timeBlock.name)
+            putExtra(AlarmConstants.EXTRA_TIME_MINUTES, timeMinutes)
+            putExtra(AlarmConstants.EXTRA_SCHEDULED_FOR, scheduledFor)
+            putExtra(AlarmConstants.EXTRA_NAG_COUNT, nagCount)
+            putExtra(AlarmConstants.EXTRA_SNOOZE_MINUTES, snoozeMinutes)
+        }
+        val snoozePendingIntent = PendingIntent.getBroadcast(
+            context,
+            AlarmConstants.slotSnoozeActionRequestCode(slotId),
+            snoozeIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(context, AlarmConstants.CHANNEL_ID_MED_REMINDERS)
+            .setSmallIcon(R.drawable.ic_notification_pill)
+            .setContentTitle(copy.title)
+            .setContentText(copy.body)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setAutoCancel(false)
+            .setOnlyAlertOnce(onlyAlertOnce)
+            .setContentIntent(contentPendingIntent)
+            .addAction(0, copy.primaryActionLabel, takenPendingIntent)
+            .addAction(0, copy.snoozeActionLabel, snoozePendingIntent)
+            .build()
+
+        try {
+            NotificationManagerCompat.from(context).notify(slotId, notification)
+        } catch (_: SecurityException) {
+            // Permission revoked concurrently; fail safely.
+        }
+    }
+
+    fun dismissSlotNotification(
+        context: Context,
+        dateEpochDay: Long,
+        timeBlock: TimeBlock,
+        timeMinutes: Int
+    ) {
+        NotificationManagerCompat.from(context)
+            .cancel(AlarmConstants.slotNotificationId(dateEpochDay, timeBlock, timeMinutes))
     }
 
     fun showMedicationReminder(

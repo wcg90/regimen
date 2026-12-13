@@ -2,6 +2,7 @@ package com.regimen.app
 
 import android.content.Context
 import com.regimen.app.alarms.AlarmScheduler
+import com.regimen.app.alarms.ReminderPreferences
 import com.regimen.app.backup.AutoBackupPreferences
 import com.regimen.app.backup.BackupManager
 import com.regimen.app.backup.DailyAutoBackupScheduler
@@ -18,8 +19,12 @@ class AppContainer(context: Context) {
         RegimenDatabase.getInstance(appContext)
     }
 
+    val reminderPreferences: ReminderPreferences by lazy {
+        ReminderPreferences(appContext)
+    }
+
     val alarmScheduler: AlarmScheduler by lazy {
-        AlarmScheduler(appContext)
+        AlarmScheduler(appContext, reminderPreferences)
     }
 
     val repository: RegimenRepository by lazy {
