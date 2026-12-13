@@ -61,6 +61,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -97,6 +98,9 @@ fun MedsScreen(
     var showDateCalendarSheet by remember { mutableStateOf(false) }
     var detailMedId by remember { mutableStateOf<Long?>(null) }
     var prnExpanded by rememberSaveable { mutableStateOf(false) }
+    val blockExpandOverrides = remember(state.selectedDate) {
+        mutableStateMapOf<Pair<TimeBlock, Boolean>, Boolean>()
+    }
 
     val detailMed = detailMedId?.let { id ->
         state.allMedications.firstOrNull { it.medication.id == id }
@@ -224,33 +228,51 @@ fun MedsScreen(
             }
 
             state.timeBlockGroups.forEach { group ->
+                val isAllResolved = group.pendingCount == 0
+                val isExpanded = blockExpandOverrides[group.timeBlock to isAllResolved] ?: !isAllResolved
+
                 item(key = "header_${group.timeBlock.name}") {
                     TimeBlockHeader(
                         group = group,
-                        onTakeAll = { viewModel.takeAllInBlock(group) }
-                    )
-                }
-                items(
-                    items = group.doses,
-                    key = { "dose_${it.schedule.id}" }
-                ) { dose ->
-                    ScheduledDoseCard(
-                        dose = dose,
-                        onToggle = { viewModel.toggleDose(dose) },
-                        onSkip = { viewModel.skipDose(dose) },
-                        onUndo = { viewModel.clearDoseLog(dose) },
-                        onRefill = { refillTarget = dose.medication },
-                        onOpenCalendar = { detailMedId = dose.medication.id },
-                        onEdit = {
-                            val match = state.allMedications.firstOrNull {
-                                it.medication.id == dose.medication.id
-                            }
-                            if (match != null) {
-                                editingTarget = match
-                                showEditor = true
-                            }
+                        isExpanded = isExpanded,
+                        onToggleExpand = {
+                            blockExpandOverrides[group.timeBlock to isAllResolved] = !isExpanded
+                        },
+                        onTakeAll = {
+                            blockExpandOverrides.remove(group.timeBlock to true)
+                            viewModel.takeAllInBlock(group)
                         }
                     )
+                }
+                if (isExpanded) {
+                    items(
+                        items = group.doses,
+                        key = { "dose_${it.schedule.id}" }
+                    ) { dose ->
+                        ScheduledDoseCard(
+                            dose = dose,
+                            onToggle = {
+                                blockExpandOverrides.remove(group.timeBlock to true)
+                                viewModel.toggleDose(dose)
+                            },
+                            onSkip = {
+                                blockExpandOverrides.remove(group.timeBlock to true)
+                                viewModel.skipDose(dose)
+                            },
+                            onUndo = { viewModel.clearDoseLog(dose) },
+                            onRefill = { refillTarget = dose.medication },
+                            onOpenCalendar = { detailMedId = dose.medication.id },
+                            onEdit = {
+                                val match = state.allMedications.firstOrNull {
+                                    it.medication.id == dose.medication.id
+                                }
+                                if (match != null) {
+                                    editingTarget = match
+                                    showEditor = true
+                                }
+                            }
+                        )
+                    }
                 }
             }
 
@@ -706,6 +728,8 @@ private fun EmptyTodayCard(onAddMedication: () -> Unit) {
 @Composable
 private fun TimeBlockHeader(
     group: TimeBlockGroup,
+    isExpanded: Boolean,
+    onToggleExpand: () -> Unit,
     onTakeAll: () -> Unit
 ) {
     val icon = when (group.timeBlock) {
@@ -714,37 +738,96 @@ private fun TimeBlockHeader(
         TimeBlock.EVENING -> Icons.Rounded.NightsStay
         TimeBlock.BEDTIME -> Icons.Rounded.Bedtime
     }
-    Row(
+    val isAllResolved = group.pendingCount == 0
+    val skippedCount = group.doses.count { it.isSkipped }
+    val lowSupplyCount = group.doses.count { it.medication.isLowSupply() }
+    val subtitle = buildString {
+        append("${group.takenCount}/${group.doses.size} taken")
+        if (skippedCount > 0) {
+            append(" • $skippedCount skipped")
+        } else if (isAllResolved) {
+            append(" • Done")
+        }
+        if (!isExpanded && lowSupplyCount > 0) {
+            append(" • Low supply")
+        }
+    }
+
+    OutlinedCard(
+        onClick = onToggleExpand,
+        colors = CardDefaults.outlinedCardColors(
+            containerColor = if (isAllResolved) {
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerLow
+            }
+        ),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 6.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+            .padding(top = 6.dp)
     ) {
         Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary
-            )
-            Text(
-                text = group.timeBlock.displayName,
-                style = MaterialTheme.typography.titleMedium
-            )
-            Text(
-                text = "${group.takenCount}/${group.doses.size}",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        if (group.pendingCount > 0) {
-            FilledTonalButton(onClick = onTakeAll) {
-                Icon(Icons.Rounded.DoneAll, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Take All")
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Column {
+                    Text(
+                        text = group.timeBlock.displayName,
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (!isExpanded && lowSupplyCount > 0) {
+                            MaterialTheme.colorScheme.tertiary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                }
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                if (group.pendingCount > 0) {
+                    FilledTonalButton(onClick = onTakeAll) {
+                        Icon(
+                            Icons.Rounded.DoneAll,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Take All")
+                    }
+                }
+                Icon(
+                    imageVector = if (isExpanded) {
+                        Icons.Rounded.ExpandLess
+                    } else {
+                        Icons.Rounded.ExpandMore
+                    },
+                    contentDescription = if (isExpanded) {
+                        "Collapse ${group.timeBlock.displayName}"
+                    } else {
+                        "Expand ${group.timeBlock.displayName}"
+                    },
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }
