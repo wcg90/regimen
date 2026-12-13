@@ -60,6 +60,7 @@ object MedCalendarHelper {
         val relevantSchedules = schedules.filter { it.medId in scheduledMedIds }
 
         val scheduledLogByKey = HashMap<Pair<Long, LocalDate>, MedLog>()
+        val earliestLogDateBySchedule = HashMap<Long, LocalDate>()
         val prnCountByDate = HashMap<LocalDate, Int>()
 
         for (log in logs) {
@@ -67,6 +68,10 @@ object MedCalendarHelper {
             if (scheduleId != null) {
                 if (filterMedId != null && log.medId != filterMedId) continue
                 val date = Instant.ofEpochMilli(log.scheduledFor).atZone(zoneId).toLocalDate()
+                val existingEarliest = earliestLogDateBySchedule[scheduleId]
+                if (existingEarliest == null || date.isBefore(existingEarliest)) {
+                    earliestLogDateBySchedule[scheduleId] = date
+                }
                 if (YearMonth.from(date) == yearMonth) {
                     val key = scheduleId to date
                     val existing = scheduledLogByKey[key]
@@ -75,6 +80,7 @@ object MedCalendarHelper {
                     }
                 }
             } else {
+                if (log.status != MedLogStatus.TAKEN) continue
                 if (filterMedId != null && log.medId != filterMedId) continue
                 val date = Instant.ofEpochMilli(log.loggedAt).atZone(zoneId).toLocalDate()
                 if (YearMonth.from(date) == yearMonth) {
@@ -107,6 +113,12 @@ object MedCalendarHelper {
             for (schedule in relevantSchedules) {
                 if (!DaysOfWeekMask.contains(schedule.daysOfWeekMask, date.dayOfWeek)) {
                     continue
+                }
+                if (date.isBefore(today)) {
+                    val earliest = earliestLogDateBySchedule[schedule.id]
+                    if (earliest == null || date.isBefore(earliest)) {
+                        continue
+                    }
                 }
                 expected++
                 when (scheduledLogByKey[schedule.id to date]?.status) {

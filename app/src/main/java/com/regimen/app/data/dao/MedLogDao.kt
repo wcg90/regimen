@@ -35,6 +35,21 @@ interface MedLogDao {
         endMillis: Long
     ): MedLog?
 
+    @Query(
+        """
+        SELECT * FROM med_logs
+        WHERE scheduleId = :scheduleId
+          AND scheduledFor >= :startMillis
+          AND scheduledFor < :endMillis
+        ORDER BY loggedAt DESC
+        """
+    )
+    suspend fun getLogsForScheduleInRange(
+        scheduleId: Long,
+        startMillis: Long,
+        endMillis: Long
+    ): List<MedLog>
+
     @Query("SELECT * FROM med_logs WHERE id = :id")
     suspend fun getById(id: Long): MedLog?
 

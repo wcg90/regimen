@@ -90,4 +90,71 @@ class MedCalendarHelperTest {
         assertEquals(1, prnDays[dec2]?.prnCount)
         assertEquals(1, MedCalendarHelper.summarizeMonth(prnDays).totalPrnLogs)
     }
+
+    @Test
+    fun preStartDatesBeforeEarliestScheduleLogAreNoneNotMissed() {
+        val med = Medication(id = 1L, name = "Atorvastatin", currentDosage = "20", unit = "mg")
+        val loggedSchedule = MedSchedule(10L, 1L, TimeBlock.BEDTIME, 21 * 60, DaysOfWeekMask.ALL_DAYS)
+        val unloggedSchedule = MedSchedule(11L, 1L, TimeBlock.MORNING, 8 * 60, DaysOfWeekMask.ALL_DAYS)
+
+        val dec1 = LocalDate.of(2026, 12, 1)
+        val dec4 = LocalDate.of(2026, 12, 4)
+        val dec5 = LocalDate.of(2026, 12, 5)
+        val dec6 = LocalDate.of(2026, 12, 6)
+        val dec7 = LocalDate.of(2026, 12, 7)
+
+        val logs = listOf(
+            MedLog(1L, 1L, 10L, epochMillis(dec5, 21), epochMillis(dec5, 21), MedLogStatus.TAKEN, "20 mg", 1.0)
+        )
+
+        val days = MedCalendarHelper.summarizeDaysForMonth(
+            yearMonth = YearMonth.of(2026, 12),
+            medications = listOf(med),
+            schedules = listOf(loggedSchedule, unloggedSchedule),
+            logs = logs,
+            today = dec7,
+            zoneId = utc
+        )
+
+        // Before earliest logged date (Dec 1..4): neither schedule expected -> NONE
+        assertEquals(0, days[dec1]?.expectedCount)
+        assertEquals(MedDayStatus.NONE, days[dec1]?.status)
+        assertEquals(0, days[dec4]?.expectedCount)
+        assertEquals(MedDayStatus.NONE, days[dec4]?.status)
+
+        // Dec 5: loggedSchedule started -> 1 expected, 1 taken -> ALL_TAKEN (unloggedSchedule still ignored in past)
+        assertEquals(1, days[dec5]?.expectedCount)
+        assertEquals(MedDayStatus.ALL_TAKEN, days[dec5]?.status)
+
+        // Dec 6: loggedSchedule expected, not logged -> MISSED
+        assertEquals(1, days[dec6]?.expectedCount)
+        assertEquals(MedDayStatus.MISSED, days[dec6]?.status)
+
+        // Dec 7 (today): both active schedules expected -> 2 expected, MISSED
+        assertEquals(2, days[dec7]?.expectedCount)
+        assertEquals(MedDayStatus.MISSED, days[dec7]?.status)
+    }
+
+    @Test
+    fun ignoresSkippedLogsWithoutScheduleIdInPrnCount() {
+        val prnMed = Medication(id = 2L, name = "Ibuprofen", currentDosage = "400", unit = "mg", isPrn = true)
+        val dec2 = LocalDate.of(2026, 12, 2)
+
+        val logs = listOf(
+            MedLog(1L, 2L, null, epochMillis(dec2, 10), epochMillis(dec2, 10), MedLogStatus.SKIPPED, "400 mg", 0.0)
+        )
+
+        val days = MedCalendarHelper.summarizeDaysForMonth(
+            yearMonth = YearMonth.of(2026, 12),
+            medications = listOf(prnMed),
+            schedules = emptyList(),
+            logs = logs,
+            today = dec2,
+            zoneId = utc
+        )
+
+        assertEquals(0, days[dec2]?.prnCount)
+        assertEquals(MedDayStatus.NONE, days[dec2]?.status)
+        assertEquals(0, MedCalendarHelper.summarizeMonth(days).totalPrnLogs)
+    }
 }

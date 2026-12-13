@@ -64,6 +64,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.regimen.app.backup.AutoBackupSettings
 import com.regimen.app.backup.BackupManager
+import com.regimen.app.healthconnect.HealthConnectPermissions
 import com.regimen.app.ui.meds.MedFormatters
 import com.regimen.app.ui.reports.ReportsViewModel
 import com.regimen.app.ui.theme.ThemeMode
@@ -369,7 +370,7 @@ fun SettingsScreen(
                                     Text("Backfill History")
                                 }
                                 OutlinedButton(
-                                    onClick = onRequestHealthConnectPermissions,
+                                    onClick = { HealthConnectPermissions.openManagePermissions(context) },
                                     enabled = !state.isBackfillingHealthConnect
                                 ) {
                                     Text("Permissions")
@@ -475,7 +476,7 @@ fun SettingsScreen(
             },
             onGrantHistoryAccess = {
                 showBackfillPicker = false
-                onRequestHealthConnectPermissions()
+                HealthConnectPermissions.openManagePermissions(context)
             }
         )
     }

@@ -1,5 +1,7 @@
 package com.regimen.app.healthconnect
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -17,6 +19,8 @@ object HealthConnectPermissions {
         "android.permission.health.READ_HEALTH_DATA_IN_BACKGROUND"
     const val READ_HEALTH_DATA_HISTORY =
         "android.permission.health.READ_HEALTH_DATA_HISTORY"
+
+    const val ACTION_HEALTH_HOME_SETTINGS = "android.health.connect.action.HEALTH_HOME_SETTINGS"
 
     val allPermissions: Array<String> = arrayOf(
         READ_WEIGHT,
@@ -75,6 +79,33 @@ object HealthConnectPermissions {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return null
         return Intent(HealthConnectManager.ACTION_MANAGE_HEALTH_PERMISSIONS).apply {
             putExtra(Intent.EXTRA_PACKAGE_NAME, context.packageName)
+        }
+    }
+
+    fun createHealthHomeSettingsIntent(): Intent = Intent(ACTION_HEALTH_HOME_SETTINGS)
+
+    fun openManagePermissions(context: Context): Boolean {
+        val manageIntent = createManagePermissionsIntent(context)?.apply {
+            if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (manageIntent != null) {
+            try {
+                context.startActivity(manageIntent)
+                return true
+            } catch (_: ActivityNotFoundException) {
+            } catch (_: SecurityException) {
+            }
+        }
+        val homeIntent = createHealthHomeSettingsIntent().apply {
+            if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return try {
+            context.startActivity(homeIntent)
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        } catch (_: SecurityException) {
+            false
         }
     }
 }

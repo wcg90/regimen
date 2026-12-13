@@ -74,6 +74,7 @@ class MedsViewModel(
             val schedulesByMed = schedules.groupBy { it.medId }
             val logsBySchedule = logs
                 .filter { it.scheduleId != null && it.scheduledFor >= startMillis && it.scheduledFor < endMillis }
+                .sortedBy { it.loggedAt }
                 .associateBy { it.scheduleId!! }
 
             val todayDoses = schedules

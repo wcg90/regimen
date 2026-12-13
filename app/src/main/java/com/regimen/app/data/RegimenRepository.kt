@@ -129,24 +129,29 @@ class RegimenRepository(
         database.withTransaction {
             val schedule = scheduleDao.getById(scheduleId) ?: return@withTransaction
             val med = medicationDao.getById(schedule.medId) ?: return@withTransaction
-            val existing = logDao.getLogForScheduleInRange(scheduleId, dayStart, dayEnd)
+            val existingLogs = logDao.getLogsForScheduleInRange(scheduleId, dayStart, dayEnd)
+            val primary = existingLogs.firstOrNull()
+            val extras = existingLogs.drop(1)
 
-            when (existing?.status) {
+            when (primary?.status) {
                 MedLogStatus.TAKEN -> {
-                    logDao.deleteById(existing.id)
-                    val restored = (med.pillCount + existing.quantityTaken).coerceAtLeast(0.0)
-                    medicationDao.updatePillCount(med.id, restored)
+                    val restoredQty = cleanupExtraScheduleLogs(existingLogs)
+                    if (restoredQty > 0.0) {
+                        val restored = (med.pillCount + restoredQty).coerceAtLeast(0.0)
+                        medicationDao.updatePillCount(med.id, restored)
+                    }
                 }
                 MedLogStatus.SKIPPED -> {
+                    val extraTakenQty = cleanupExtraScheduleLogs(extras)
                     logDao.update(
-                        existing.copy(
+                        primary.copy(
                             loggedAt = nowMillis,
                             status = MedLogStatus.TAKEN,
                             dosageSnapshot = med.formattedDosage(),
                             quantityTaken = 1.0
                         )
                     )
-                    val updatedCount = (med.pillCount - 1.0).coerceAtLeast(0.0)
+                    val updatedCount = (med.pillCount + extraTakenQty - 1.0).coerceAtLeast(0.0)
                     medicationDao.updatePillCount(med.id, updatedCount)
                     shouldCancelNags = true
                 }
@@ -186,15 +191,23 @@ class RegimenRepository(
         database.withTransaction {
             val schedule = scheduleDao.getById(scheduleId) ?: return@withTransaction
             val med = medicationDao.getById(schedule.medId) ?: return@withTransaction
-            val existing = logDao.getLogForScheduleInRange(scheduleId, dayStart, dayEnd)
+            val existingLogs = logDao.getLogsForScheduleInRange(scheduleId, dayStart, dayEnd)
+            val primary = existingLogs.firstOrNull()
+            val extras = existingLogs.drop(1)
 
-            if (existing?.status == MedLogStatus.TAKEN) {
+            if (primary?.status == MedLogStatus.TAKEN) {
+                val extraTakenQty = cleanupExtraScheduleLogs(extras)
+                if (extraTakenQty > 0.0) {
+                    medicationDao.updatePillCount(med.id, (med.pillCount + extraTakenQty).coerceAtLeast(0.0))
+                }
+                changed = extras.isNotEmpty()
                 return@withTransaction
             }
 
-            if (existing != null) {
+            val extraTakenQty = cleanupExtraScheduleLogs(extras)
+            if (primary != null) {
                 logDao.update(
-                    existing.copy(
+                    primary.copy(
                         loggedAt = nowMillis,
                         status = MedLogStatus.TAKEN,
                         dosageSnapshot = med.formattedDosage(),
@@ -215,7 +228,7 @@ class RegimenRepository(
                 )
             }
 
-            val updatedCount = (med.pillCount - 1.0).coerceAtLeast(0.0)
+            val updatedCount = (med.pillCount + extraTakenQty - 1.0).coerceAtLeast(0.0)
             medicationDao.updatePillCount(med.id, updatedCount)
             changed = true
         }
@@ -237,15 +250,24 @@ class RegimenRepository(
         database.withTransaction {
             val schedule = scheduleDao.getById(scheduleId) ?: return@withTransaction
             val med = medicationDao.getById(schedule.medId) ?: return@withTransaction
-            val existing = logDao.getLogForScheduleInRange(scheduleId, dayStart, dayEnd)
+            val existingLogs = logDao.getLogsForScheduleInRange(scheduleId, dayStart, dayEnd)
+            val primary = existingLogs.firstOrNull()
+            val extras = existingLogs.drop(1)
 
-            when (existing?.status) {
-                MedLogStatus.SKIPPED -> return@withTransaction
+            when (primary?.status) {
+                MedLogStatus.SKIPPED -> {
+                    val extraTakenQty = cleanupExtraScheduleLogs(extras)
+                    if (extraTakenQty > 0.0) {
+                        medicationDao.updatePillCount(med.id, (med.pillCount + extraTakenQty).coerceAtLeast(0.0))
+                    }
+                    return@withTransaction
+                }
                 MedLogStatus.TAKEN -> {
-                    val restored = (med.pillCount + existing.quantityTaken).coerceAtLeast(0.0)
+                    val extraTakenQty = cleanupExtraScheduleLogs(extras)
+                    val restored = (med.pillCount + primary.quantityTaken + extraTakenQty).coerceAtLeast(0.0)
                     medicationDao.updatePillCount(med.id, restored)
                     logDao.update(
-                        existing.copy(
+                        primary.copy(
                             loggedAt = nowMillis,
                             status = MedLogStatus.SKIPPED,
                             dosageSnapshot = med.formattedDosage(),
@@ -280,12 +302,13 @@ class RegimenRepository(
         val (dayStart, dayEnd) = AlarmTimeCalculator.dayRangeMillis(scheduledFor)
 
         database.withTransaction {
-            val existing = logDao.getLogForScheduleInRange(scheduleId, dayStart, dayEnd)
-                ?: return@withTransaction
-            val med = medicationDao.getById(existing.medId)
-            logDao.deleteById(existing.id)
-            if (existing.status == MedLogStatus.TAKEN && med != null) {
-                val restored = (med.pillCount + existing.quantityTaken).coerceAtLeast(0.0)
+            val existingLogs = logDao.getLogsForScheduleInRange(scheduleId, dayStart, dayEnd)
+            if (existingLogs.isEmpty()) return@withTransaction
+            val medId = existingLogs.first().medId
+            val med = medicationDao.getById(medId)
+            val restoredQty = cleanupExtraScheduleLogs(existingLogs)
+            if (restoredQty > 0.0 && med != null) {
+                val restored = (med.pillCount + restoredQty).coerceAtLeast(0.0)
                 medicationDao.updatePillCount(med.id, restored)
             }
         }
@@ -304,16 +327,23 @@ class RegimenRepository(
                 val (dayStart, dayEnd) = AlarmTimeCalculator.dayRangeMillis(scheduledFor)
                 val schedule = scheduleDao.getById(scheduleId) ?: continue
                 val med = medicationDao.getById(schedule.medId) ?: continue
-                val existing = logDao.getLogForScheduleInRange(scheduleId, dayStart, dayEnd)
+                val existingLogs = logDao.getLogsForScheduleInRange(scheduleId, dayStart, dayEnd)
+                val primary = existingLogs.firstOrNull()
+                val extras = existingLogs.drop(1)
 
-                if (existing?.status == MedLogStatus.TAKEN) {
+                if (primary?.status == MedLogStatus.TAKEN) {
+                    val extraTakenQty = cleanupExtraScheduleLogs(extras)
+                    if (extraTakenQty > 0.0) {
+                        medicationDao.updatePillCount(med.id, (med.pillCount + extraTakenQty).coerceAtLeast(0.0))
+                    }
                     resolvedScheduleIds.add(scheduleId)
                     continue
                 }
 
-                if (existing != null) {
+                val extraTakenQty = cleanupExtraScheduleLogs(extras)
+                if (primary != null) {
                     logDao.update(
-                        existing.copy(
+                        primary.copy(
                             loggedAt = nowMillis,
                             status = MedLogStatus.TAKEN,
                             dosageSnapshot = med.formattedDosage(),
@@ -334,7 +364,7 @@ class RegimenRepository(
                     )
                 }
 
-                val updatedCount = (med.pillCount - 1.0).coerceAtLeast(0.0)
+                val updatedCount = (med.pillCount + extraTakenQty - 1.0).coerceAtLeast(0.0)
                 medicationDao.updatePillCount(med.id, updatedCount)
                 resolvedScheduleIds.add(scheduleId)
             }
@@ -344,6 +374,17 @@ class RegimenRepository(
             alarmCoordinator.cancelPendingNagsAndSnooze(scheduleId)
         }
         onDataChanged()
+    }
+
+    private suspend fun cleanupExtraScheduleLogs(logs: List<MedLog>): Double {
+        var takenQty = 0.0
+        for (log in logs) {
+            logDao.deleteById(log.id)
+            if (log.status == MedLogStatus.TAKEN) {
+                takenQty += log.quantityTaken
+            }
+        }
+        return takenQty
     }
 
     suspend fun logPrnDose(
@@ -658,15 +699,19 @@ class RegimenRepository(
         database.withTransaction {
             habitDao.getById(habitId) ?: return@withTransaction
             val existing = habitLogDao.getByHabitAndDate(habitId, dateEpochDay) ?: return@withTransaction
-            habitLogDao.update(
-                existing.copy(
-                    value = 0.0,
-                    completed = false,
-                    skipped = false,
-                    source = HabitLogSource.MANUAL,
-                    updatedAt = nowMillis
+            if (existing.source == HabitLogSource.MANUAL) {
+                habitLogDao.deleteById(existing.id)
+            } else {
+                habitLogDao.update(
+                    existing.copy(
+                        value = 0.0,
+                        completed = false,
+                        skipped = false,
+                        source = HabitLogSource.MANUAL,
+                        updatedAt = nowMillis
+                    )
                 )
-            )
+            }
         }
         onDataChanged()
     }

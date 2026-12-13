@@ -310,6 +310,7 @@ fun MedicationDetailSheet(
                                 it.scheduledFor >= dayStart &&
                                 it.scheduledFor < dayEnd
                         }
+                        .sortedBy { it.loggedAt }
                         .associateBy { it.scheduleId!! }
 
                     if (schedulesForDay.isEmpty()) {
