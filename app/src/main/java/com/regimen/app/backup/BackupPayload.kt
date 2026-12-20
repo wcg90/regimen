@@ -309,18 +309,22 @@ object BackupPayload {
                 val comparisonMode = if (!obj.has("comparisonMode") || obj.isNull("comparisonMode")) {
                     HabitComparisonMode.AT_LEAST
                 } else {
-                    val rawMode = obj.getString("comparisonMode")
-                    try {
-                        HabitComparisonMode.valueOf(rawMode)
-                    } catch (_: IllegalArgumentException) {
-                        throw IllegalArgumentException("Habit $id has invalid comparisonMode: $rawMode")
+                    val rawMode = obj.getString("comparisonMode").trim()
+                    if (rawMode.isEmpty()) {
+                        HabitComparisonMode.AT_LEAST
+                    } else {
+                        try {
+                            HabitComparisonMode.valueOf(rawMode)
+                        } catch (_: IllegalArgumentException) {
+                            throw IllegalArgumentException("Habit $id has invalid comparisonMode: $rawMode")
+                        }
                     }
                 }
 
                 val healthConnectSubtype = if (!obj.has("healthConnectSubtype") || obj.isNull("healthConnectSubtype")) {
                     null
                 } else {
-                    obj.getString("healthConnectSubtype")
+                    obj.getString("healthConnectSubtype").trim().ifEmpty { null }
                 }
 
                 habits.add(

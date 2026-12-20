@@ -35,6 +35,7 @@ class MedAlarmReceiver : BroadcastReceiver() {
         val extraEpochDay = intent.getLongExtra(AlarmConstants.EXTRA_DATE_EPOCH_DAY, Long.MIN_VALUE)
         val scheduledFor = intent.getLongExtra(AlarmConstants.EXTRA_SCHEDULED_FOR, nowMillis)
         val nagCount = intent.getIntExtra(AlarmConstants.EXTRA_NAG_COUNT, 0)
+        val extraSnoozeCount = intent.getIntExtra(AlarmConstants.EXTRA_SNOOZE_COUNT, 0)
 
         if (scheduleId <= 0L && (extraTimeBlockName == null || extraTimeMinutes < 0)) {
             return
@@ -104,6 +105,11 @@ class MedAlarmReceiver : BroadcastReceiver() {
 
                     if (pendingSchedules.isEmpty()) {
                         alarmScheduler.cancelSlotNagsAndSnooze(dateEpochDay, slotBlock, resolvedMinutes)
+                        container.reminderPreferences.clearSlotSnoozeCount(
+                            dateEpochDay = dateEpochDay,
+                            timeBlock = slotBlock,
+                            timeMinutes = resolvedMinutes
+                        )
                         return@withLock
                     }
 
@@ -111,6 +117,12 @@ class MedAlarmReceiver : BroadcastReceiver() {
                     val alreadyActive = NotificationHelper.isNotificationActive(context, slotId)
                     val onlyAlertOnce = action == AlarmConstants.ACTION_PRIMARY_ALARM && alreadyActive
                     val snoozeMinutes = container.reminderPreferences.getSettings().snoozeMinutes
+                    val persistedSnoozeCount = container.reminderPreferences.getSlotSnoozeCount(
+                        dateEpochDay = dateEpochDay,
+                        timeBlock = slotBlock,
+                        timeMinutes = resolvedMinutes
+                    )
+                    val effectiveSnoozeCount = maxOf(extraSnoozeCount, persistedSnoozeCount)
 
                     NotificationHelper.showGroupedMedicationReminder(
                         context = context,
@@ -122,7 +134,8 @@ class MedAlarmReceiver : BroadcastReceiver() {
                         nagCount = nagCount,
                         isSnoozed = action == AlarmConstants.ACTION_SNOOZE_ALARM,
                         snoozeMinutes = snoozeMinutes,
-                        onlyAlertOnce = onlyAlertOnce
+                        onlyAlertOnce = onlyAlertOnce,
+                        snoozeCount = effectiveSnoozeCount
                     )
 
                     val minNagInterval = pendingSchedules

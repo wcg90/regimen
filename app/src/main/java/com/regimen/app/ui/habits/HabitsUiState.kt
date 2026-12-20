@@ -5,13 +5,15 @@ import com.regimen.app.data.entity.HabitLog
 import com.regimen.app.data.model.HabitLogSource
 import com.regimen.app.data.model.HealthConnectMetric
 import com.regimen.app.domain.HabitStats
+import com.regimen.app.healthconnect.HabitSyncIssue
 import java.time.LocalDate
 
 data class HabitItemUi(
     val habit: Habit,
     val todayLog: HabitLog?,
     val stats: HabitStats,
-    val logsByEpochDay: Map<Long, HabitLog> = emptyMap()
+    val logsByEpochDay: Map<Long, HabitLog> = emptyMap(),
+    val syncIssue: HabitSyncIssue? = null
 ) {
     val isCompletedToday: Boolean get() = todayLog?.completed == true
     val isSkippedToday: Boolean get() = todayLog?.skipped == true

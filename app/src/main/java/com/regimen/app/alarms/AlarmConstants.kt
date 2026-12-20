@@ -5,6 +5,7 @@ import com.regimen.app.data.model.TimeBlock
 object AlarmConstants {
     const val CHANNEL_ID_MED_REMINDERS = "regimen_med_reminders"
     const val MAX_NAG_COUNT = 4
+    const val MAX_SNOOZE_COUNT = 3
     const val SNOOZE_MINUTES = 15
 
     const val ACTION_PRIMARY_ALARM = "com.regimen.app.alarms.ACTION_PRIMARY_ALARM"
@@ -12,6 +13,7 @@ object AlarmConstants {
     const val ACTION_SNOOZE_ALARM = "com.regimen.app.alarms.ACTION_SNOOZE_ALARM"
     const val ACTION_NOTIFICATION_TAKEN = "com.regimen.app.alarms.ACTION_NOTIFICATION_TAKEN"
     const val ACTION_NOTIFICATION_SNOOZE = "com.regimen.app.alarms.ACTION_NOTIFICATION_SNOOZE"
+    const val ACTION_NOTIFICATION_SKIP_BLOCK = "com.regimen.app.alarms.ACTION_NOTIFICATION_SKIP_BLOCK"
 
     const val EXTRA_SCHEDULE_ID = "extra_schedule_id"
     const val EXTRA_MED_ID = "extra_med_id"
@@ -21,6 +23,7 @@ object AlarmConstants {
     const val EXTRA_TIME_BLOCK = "extra_time_block"
     const val EXTRA_TIME_MINUTES = "extra_time_minutes"
     const val EXTRA_SNOOZE_MINUTES = "extra_snooze_minutes"
+    const val EXTRA_SNOOZE_COUNT = "extra_snooze_count"
 
     private const val STRIDE = 100
 
@@ -37,6 +40,8 @@ object AlarmConstants {
 
     fun snoozeActionRequestCode(scheduleId: Long): Int = (scheduleId.toInt() * STRIDE) + 81
 
+    fun skipActionRequestCode(scheduleId: Long): Int = (scheduleId.toInt() * STRIDE) + 82
+
     fun notificationId(scheduleId: Long): Int = 10_000 + scheduleId.toInt()
 
     fun slotNotificationId(
@@ -49,9 +54,11 @@ object AlarmConstants {
         return 2_000_000 + ((dayBucket * 4L + timeBlock.ordinal) * 1440L + safeMinutes).toInt()
     }
 
-    fun slotTakenActionRequestCode(slotNotificationId: Int): Int = slotNotificationId * 2
+    fun slotTakenActionRequestCode(slotNotificationId: Int): Int = slotNotificationId * 3
 
-    fun slotSnoozeActionRequestCode(slotNotificationId: Int): Int = slotNotificationId * 2 + 1
+    fun slotSnoozeActionRequestCode(slotNotificationId: Int): Int = slotNotificationId * 3 + 1
+
+    fun slotSkipActionRequestCode(slotNotificationId: Int): Int = slotNotificationId * 3 + 2
 
     fun slotNagRequestCode(
         timeBlock: TimeBlock,

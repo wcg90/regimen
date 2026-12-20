@@ -9,6 +9,7 @@ import com.regimen.app.data.model.TimeBlock
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
@@ -31,6 +32,7 @@ class GroupedReminderTest {
         assertEquals("Time to take your morning meds (1 dose due)", singleCopy.body)
         assertEquals("Taken", singleCopy.primaryActionLabel)
         assertEquals("Snooze 15m", singleCopy.snoozeActionLabel)
+        assertEquals("Skip", singleCopy.skipActionLabel)
 
         val multiCopy = GroupedReminderFormatter.format(
             timeBlock = TimeBlock.BEDTIME,
@@ -43,6 +45,7 @@ class GroupedReminderTest {
         assertEquals("Time to take your bedtime meds (4 doses due) • Reminder 2/4", multiCopy.body)
         assertEquals("Take All", multiCopy.primaryActionLabel)
         assertEquals("Snooze 30m", multiCopy.snoozeActionLabel)
+        assertEquals("Skip All", multiCopy.skipActionLabel)
         assertFalse(multiCopy.title.contains("mg", ignoreCase = true))
         assertFalse(multiCopy.body.contains("mg", ignoreCase = true))
 
@@ -56,6 +59,55 @@ class GroupedReminderTest {
         assertEquals("Afternoon Meds", snoozedFallback.title)
         assertTrue(snoozedFallback.body.endsWith("• Snoozed"))
         assertEquals("Snooze 15m", snoozedFallback.snoozeActionLabel)
+        assertEquals("Skip All", snoozedFallback.skipActionLabel)
+    }
+
+    @Test
+    fun snoozePolicyCapsRepeatsAndHidesSnoozeActionAtMax() {
+        assertTrue(SlotSnoozePolicy.canSnooze(0, maxSnoozeCount = 3))
+        assertTrue(SlotSnoozePolicy.canSnooze(2, maxSnoozeCount = 3))
+        assertFalse(SlotSnoozePolicy.canSnooze(3, maxSnoozeCount = 3))
+
+        val midSnooze = GroupedReminderFormatter.format(
+            timeBlock = TimeBlock.BEDTIME,
+            pendingCount = 2,
+            nagCount = 0,
+            isSnoozed = true,
+            snoozeMinutes = 15,
+            snoozeCount = 2,
+            maxSnoozeCount = 3
+        )
+        assertTrue(midSnooze.body.endsWith("• Snoozed (2/3)"))
+        assertEquals("Snooze 15m", midSnooze.snoozeActionLabel)
+        assertEquals("Skip All", midSnooze.skipActionLabel)
+
+        val finalSnooze = GroupedReminderFormatter.format(
+            timeBlock = TimeBlock.BEDTIME,
+            pendingCount = 2,
+            nagCount = 0,
+            isSnoozed = true,
+            snoozeMinutes = 15,
+            snoozeCount = 3,
+            maxSnoozeCount = 3
+        )
+        assertTrue(finalSnooze.body.endsWith("• Final snooze (3/3)"))
+        assertNull(finalSnooze.snoozeActionLabel)
+        assertEquals("Skip All", finalSnooze.skipActionLabel)
+    }
+
+    @Test
+    fun slotSnoozeKeyFormattingAndStalePruningWorkCorrectly() {
+        val today = 20_800L
+        val keyToday = SlotSnoozePolicy.keyName(today, TimeBlock.BEDTIME, 1320)
+        val keyRecent = SlotSnoozePolicy.keyName(today - 2, TimeBlock.MORNING, 510)
+        val keyStale = SlotSnoozePolicy.keyName(today - 3, TimeBlock.EVENING, 1080)
+
+        assertEquals(today, SlotSnoozePolicy.parseEpochDay(keyToday))
+        assertNull(SlotSnoozePolicy.parseEpochDay("snooze_minutes"))
+        assertFalse(SlotSnoozePolicy.isStaleKey(keyToday, today))
+        assertFalse(SlotSnoozePolicy.isStaleKey(keyRecent, today))
+        assertTrue(SlotSnoozePolicy.isStaleKey(keyStale, today))
+        assertFalse(SlotSnoozePolicy.isStaleKey("morning_time_minutes", today))
     }
 
     @Test

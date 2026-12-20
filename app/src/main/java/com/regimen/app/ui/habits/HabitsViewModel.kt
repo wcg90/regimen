@@ -9,8 +9,10 @@ import com.regimen.app.data.RegimenRepository
 import com.regimen.app.data.entity.Habit
 import com.regimen.app.data.model.HealthConnectMetric
 import com.regimen.app.domain.HabitStatsCalculator
+import com.regimen.app.healthconnect.HabitSyncIssue
 import com.regimen.app.healthconnect.HealthConnectHabitSyncManager
 import com.regimen.app.healthconnect.HealthConnectPermissions
+import com.regimen.app.healthconnect.HealthConnectSyncCoordinator
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -59,9 +61,10 @@ class HabitsViewModel(
             hcSupportedState,
             hcRefreshTick,
             hcSyncingState,
-            hcStatusMessageState
-        ) { supported, tick, syncing, message ->
-            HcFlags(supported, tick, syncing, message)
+            hcStatusMessageState,
+            healthConnectSyncManager.lastSyncErrors
+        ) { supported, tick, syncing, message, syncErrors ->
+            HcFlags(supported, tick, syncing, message, syncErrors)
         }
 
         combine(
@@ -91,6 +94,7 @@ class HabitsViewModel(
             val hasHcAccess = hcFlags.supported &&
                 HealthConnectPermissions.hasAnyPermissionForHabits(appContext, active)
 
+            val isMindfulnessSupported = hcFlags.supported && HealthConnectPermissions.isMindfulnessSupported()
             val activeItems = active
                 .map { habit ->
                     val habitLogs = logsByHabit[habit.id].orEmpty()
@@ -101,11 +105,21 @@ class HabitsViewModel(
                         today = today,
                         zoneId = zone
                     )
+                    val syncIssue = HealthConnectSyncCoordinator.resolveEffectiveHabitIssue(
+                        habit = habit,
+                        isHealthConnectSupported = hcFlags.supported,
+                        isMindfulnessSupported = isMindfulnessSupported,
+                        hasPermissionForMetric = { metric ->
+                            HealthConnectPermissions.hasPermissionForMetric(appContext, metric)
+                        },
+                        lastSyncErrors = hcFlags.syncErrors
+                    )
                     HabitItemUi(
                         habit = habit,
                         todayLog = selectedDayLog,
                         stats = stats,
-                        logsByEpochDay = habitLogs.associateBy { it.dateEpochDay }
+                        logsByEpochDay = habitLogs.associateBy { it.dateEpochDay },
+                        syncIssue = syncIssue
                     )
                 }
                 .sortedWith(
@@ -161,7 +175,7 @@ class HabitsViewModel(
                     force = false
                 )
             }.onSuccess { result ->
-                if (result.updatedCount > 0) {
+                if (result.updatedCount > 0 || result.summary.hasIssues) {
                     hcStatusMessageState.value = result.message
                 }
             }
@@ -322,7 +336,8 @@ class HabitsViewModel(
         val supported: Boolean,
         val refreshTick: Int,
         val isSyncing: Boolean,
-        val message: String?
+        val message: String?,
+        val syncErrors: Map<Long, HabitSyncIssue>
     )
 
     companion object {

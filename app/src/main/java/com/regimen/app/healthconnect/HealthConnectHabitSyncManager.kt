@@ -40,8 +40,12 @@ import com.regimen.app.data.model.HealthConnectMetric
 import com.regimen.app.data.model.NutritionSubtype
 import com.regimen.app.data.model.WorkoutSubtype
 import com.regimen.app.widget.RegimenWidgetUpdater
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asExecutor
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -56,7 +60,8 @@ import kotlin.coroutines.resumeWithException
 data class HealthConnectSyncResult(
     val supported: Boolean,
     val updatedCount: Int,
-    val message: String? = null
+    val message: String? = null,
+    val summary: SyncResult = SyncResult()
 )
 
 data class HealthConnectBackfillResult(
@@ -64,7 +69,8 @@ data class HealthConnectBackfillResult(
     val habitsUpdatedCount: Int,
     val logsSyncedCount: Int,
     val daysProcessed: Int,
-    val message: String
+    val message: String,
+    val summary: SyncResult = SyncResult()
 )
 
 class HealthConnectHabitSyncManager(
@@ -74,6 +80,8 @@ class HealthConnectHabitSyncManager(
 ) {
     private val appContext = context.applicationContext
     private val syncMutex = Mutex()
+    private val _lastSyncErrors = MutableStateFlow<Map<Long, HabitSyncIssue>>(emptyMap())
+    val lastSyncErrors: StateFlow<Map<Long, HabitSyncIssue>> = _lastSyncErrors.asStateFlow()
 
     @Volatile
     private var lastAutoSyncAtMillis: Long = 0L
@@ -112,22 +120,27 @@ class HealthConnectHabitSyncManager(
         val habits = database.habitDao().getActiveHealthConnectHabits()
         if (habits.isEmpty()) {
             lastAutoSyncAtMillis = now
+            _lastSyncErrors.value = emptyMap()
             return@withLock HealthConnectSyncResult(
                 supported = true,
                 updatedCount = 0
             )
         }
 
-        val syncableHabits = habits.filter {
-            HealthConnectPermissions.hasPermissionForMetric(appContext, it.healthConnectMetric)
+        val hasEligibleHabit = habits.any { habit ->
+            isMetricSupportedOnDevice(habit.healthConnectMetric) &&
+                HealthConnectPermissions.hasPermissionForMetric(appContext, habit.healthConnectMetric)
         }
-        if (syncableHabits.isEmpty()) {
+        if (!hasEligibleHabit) {
+            _lastSyncErrors.value = emptyMap()
             val missing = HealthConnectPermissions.missingMetricsForHabits(appContext, habits)
                 .joinToString(", ") { it.displayName }
+            val skippedSummary = SyncResult(skippedHabitIds = habits.map { it.id }.toSet())
             return@withLock HealthConnectSyncResult(
                 supported = true,
                 updatedCount = 0,
-                message = "Missing Health Connect access for: $missing"
+                message = "Missing Health Connect access for: $missing",
+                summary = skippedSummary
             )
         }
 
@@ -135,24 +148,36 @@ class HealthConnectHabitSyncManager(
         val today = LocalDate.now(zone)
         val startDate = today.minusDays((days - 1).coerceAtLeast(0).toLong())
         val outcome = syncDateRange(
-            habits = syncableHabits,
+            habits = habits,
             startDate = startDate,
             endDate = today,
             zone = zone
         )
 
         lastAutoSyncAtMillis = now
-        if (outcome.logsSynced > 0) {
+        _lastSyncErrors.value = outcome.summary.errors
+        if (outcome.summary.logsSynced > 0) {
             RegimenWidgetUpdater.refreshAll(appContext)
+        }
+        val errorSuffix = if (outcome.summary.hasIssues) {
+            val count = outcome.summary.errorCount
+            " ($count rule${if (count == 1) "" else "s"} failed)"
+        } else {
+            ""
+        }
+        val message = when {
+            outcome.summary.logsSynced > 0 ->
+                "Synced ${outcome.summary.logsSynced} habit update(s) from Health Connect$errorSuffix"
+            outcome.summary.hasIssues ->
+                "Health Connect synced with ${outcome.summary.errorCount} rule error(s)"
+            else ->
+                "Health Connect up to date"
         }
         HealthConnectSyncResult(
             supported = true,
-            updatedCount = outcome.logsSynced,
-            message = if (outcome.logsSynced > 0) {
-                "Synced ${outcome.logsSynced} habit update(s) from Health Connect"
-            } else {
-                "Health Connect up to date"
-            }
+            updatedCount = outcome.summary.logsSynced,
+            message = message,
+            summary = outcome.summary
         )
     }
 
@@ -177,6 +202,7 @@ class HealthConnectHabitSyncManager(
 
         val habits = database.habitDao().getActiveHealthConnectHabits()
         if (habits.isEmpty()) {
+            _lastSyncErrors.value = emptyMap()
             return@withLock HealthConnectBackfillResult(
                 supported = true,
                 habitsUpdatedCount = 0,
@@ -186,18 +212,22 @@ class HealthConnectHabitSyncManager(
             )
         }
 
-        val syncableHabits = habits.filter {
-            HealthConnectPermissions.hasPermissionForMetric(appContext, it.healthConnectMetric)
+        val hasEligibleHabit = habits.any { habit ->
+            isMetricSupportedOnDevice(habit.healthConnectMetric) &&
+                HealthConnectPermissions.hasPermissionForMetric(appContext, habit.healthConnectMetric)
         }
-        if (syncableHabits.isEmpty()) {
+        if (!hasEligibleHabit) {
+            _lastSyncErrors.value = emptyMap()
             val missing = HealthConnectPermissions.missingMetricsForHabits(appContext, habits)
                 .joinToString(", ") { it.displayName }
+            val skippedSummary = SyncResult(skippedHabitIds = habits.map { it.id }.toSet())
             return@withLock HealthConnectBackfillResult(
                 supported = true,
                 habitsUpdatedCount = 0,
                 logsSyncedCount = 0,
                 daysProcessed = effectiveDays,
-                message = "Missing Health Connect permissions for active habits ($missing)."
+                message = "Missing Health Connect permissions for active habits ($missing).",
+                summary = skippedSummary
             )
         }
 
@@ -211,17 +241,23 @@ class HealthConnectHabitSyncManager(
 
         val updatedHabitIds = mutableSetOf<Long>()
         val earliestSyncedDateByHabit = mutableMapOf<Long, LocalDate>()
+        val mergedSucceeded = mutableSetOf<Long>()
+        val mergedSkipped = mutableSetOf<Long>()
+        val mergedErrors = mutableMapOf<Long, HabitSyncIssue>()
         var totalLogsSynced = 0
 
         for (chunk in chunks) {
             val chunkOutcome = syncDateRange(
-                habits = syncableHabits,
+                habits = habits,
                 startDate = chunk.startDate,
                 endDate = chunk.endDate,
                 zone = zone
             )
-            totalLogsSynced += chunkOutcome.logsSynced
+            totalLogsSynced += chunkOutcome.summary.logsSynced
             updatedHabitIds.addAll(chunkOutcome.updatedHabitIds)
+            mergedSucceeded.addAll(chunkOutcome.summary.succeededHabitIds)
+            mergedSkipped.addAll(chunkOutcome.summary.skippedHabitIds)
+            mergedErrors.putAll(chunkOutcome.summary.errors)
             for ((habitId, earliest) in chunkOutcome.earliestSyncedDateByHabit) {
                 val existingEarliest = earliestSyncedDateByHabit[habitId]
                 if (existingEarliest == null || earliest.isBefore(existingEarliest)) {
@@ -229,6 +265,10 @@ class HealthConnectHabitSyncManager(
                 }
             }
         }
+        mergedSucceeded.removeAll(mergedErrors.keys)
+        mergedSkipped.removeAll(mergedErrors.keys)
+        mergedSkipped.removeAll(mergedSucceeded)
+        _lastSyncErrors.value = mergedErrors
 
         for ((habitId, earliestDate) in earliestSyncedDateByHabit) {
             val earliestMillis = earliestDate.atStartOfDay(zone).toInstant().toEpochMilli()
@@ -237,10 +277,25 @@ class HealthConnectHabitSyncManager(
 
         RegimenWidgetUpdater.refreshAll(appContext)
 
-        val summary = if (totalLogsSynced > 0) {
-            "Backfilled $totalLogsSynced log(s) across ${updatedHabitIds.size} habit(s) ($effectiveDays days)."
+        val mergedSummary = SyncResult(
+            succeededHabitIds = mergedSucceeded,
+            skippedHabitIds = mergedSkipped,
+            errors = mergedErrors,
+            logsSynced = totalLogsSynced
+        )
+        val errorSuffix = if (mergedSummary.hasIssues) {
+            val count = mergedSummary.errorCount
+            " ($count rule${if (count == 1) "" else "s"} failed)"
         } else {
-            "No new Health Connect logs found in the last $effectiveDays days."
+            ""
+        }
+        val summary = when {
+            totalLogsSynced > 0 ->
+                "Backfilled $totalLogsSynced log(s) across ${updatedHabitIds.size} habit(s) ($effectiveDays days)$errorSuffix."
+            mergedSummary.hasIssues ->
+                "Backfill finished with ${mergedSummary.errorCount} rule error(s) in the last $effectiveDays days."
+            else ->
+                "No new Health Connect logs found in the last $effectiveDays days."
         }
 
         HealthConnectBackfillResult(
@@ -248,15 +303,10 @@ class HealthConnectHabitSyncManager(
             habitsUpdatedCount = updatedHabitIds.size,
             logsSyncedCount = totalLogsSynced,
             daysProcessed = effectiveDays,
-            message = summary
+            message = summary,
+            summary = mergedSummary
         )
     }
-
-    private data class RangeSyncOutcome(
-        val logsSynced: Int,
-        val updatedHabitIds: Set<Long>,
-        val earliestSyncedDateByHabit: Map<Long, LocalDate>
-    )
 
     @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     private suspend fun syncDateRange(
@@ -264,19 +314,42 @@ class HealthConnectHabitSyncManager(
         startDate: LocalDate,
         endDate: LocalDate,
         zone: ZoneId
-    ): RangeSyncOutcome {
+    ): HabitSyncBatchOutcome {
         val startInstant = startDate.atStartOfDay(zone).toInstant()
         val endInstant = endDate.plusDays(1).atStartOfDay(zone).toInstant()
         val neededMetrics = habits.map { it.healthConnectMetric }.toSet()
+        val metricErrors = mutableMapOf<HealthConnectMetric, Throwable>()
         val manager = appContext.getSystemService(HealthConnectManager::class.java)
-            ?: return RangeSyncOutcome(0, emptySet(), emptyMap())
+        if (manager == null) {
+            val unavailable = IllegalStateException("Health Connect service unavailable")
+            for (metric in neededMetrics) {
+                if (isMetricSupportedOnDevice(metric) &&
+                    HealthConnectPermissions.hasPermissionForMetric(appContext, metric)
+                ) {
+                    metricErrors[metric] = unavailable
+                }
+            }
+            return HealthConnectSyncCoordinator.evaluateHabitsIsolated(
+                habits = habits,
+                startDate = startDate,
+                endDate = endDate,
+                hasPermission = { HealthConnectPermissions.hasPermissionForMetric(appContext, it) },
+                isMetricSupported = ::isMetricSupportedOnDevice,
+                metricErrors = metricErrors,
+                evaluateDay = { _, _ -> null },
+                applyEvaluation = { false },
+                classifyError = ::classifyPlatformError
+            )
+        }
 
         val weightSamplesByDate = if (canReadMetric(neededMetrics, HealthConnectMetric.WEIGHT)) {
-            safeReadMetric(emptyMap()) { readWeightSamplesByDate(startInstant, endInstant, zone) }
+            runMetricRead(neededMetrics, HealthConnectMetric.WEIGHT, metricErrors = metricErrors, fallback = emptyMap()) {
+                readWeightSamplesByDate(startInstant, endInstant, zone)
+            }
         } else emptyMap()
 
         val stepsByDate = if (canReadMetric(neededMetrics, HealthConnectMetric.STEPS)) {
-            safeReadMetric(emptyMap()) {
+            runMetricRead(neededMetrics, HealthConnectMetric.STEPS, metricErrors = metricErrors, fallback = emptyMap()) {
                 aggregateDailyPeriod(manager, startDate, endDate, StepsRecord.STEPS_COUNT_TOTAL) { it }
             }
         } else emptyMap()
@@ -285,18 +358,28 @@ class HealthConnectHabitSyncManager(
             canReadMetric(neededMetrics, HealthConnectMetric.WORKOUT) ||
             canReadMetric(neededMetrics, HealthConnectMetric.WALK_SESSION)
         ) {
-            safeReadMetric(emptyMap()) { readExerciseSessionsByDate(startInstant, endInstant, zone) }
+            runMetricRead(
+                neededMetrics,
+                HealthConnectMetric.WORKOUT,
+                HealthConnectMetric.WALK_SESSION,
+                metricErrors = metricErrors,
+                fallback = emptyMap()
+            ) {
+                readExerciseSessionsByDate(startInstant, endInstant, zone)
+            }
         } else emptyMap()
 
         val bloodPressureReadingsByDate = if (canReadMetric(neededMetrics, HealthConnectMetric.BLOOD_PRESSURE)) {
-            safeReadMetric(emptyMap()) { readBloodPressureCountsByDate(startInstant, endInstant, zone) }
+            runMetricRead(neededMetrics, HealthConnectMetric.BLOOD_PRESSURE, metricErrors = metricErrors, fallback = emptyMap()) {
+                readBloodPressureCountsByDate(startInstant, endInstant, zone)
+            }
         } else emptyMap()
 
         val mindfulnessMinutesByDate = if (
             canReadMetric(neededMetrics, HealthConnectMetric.MINDFULNESS) &&
             HealthConnectPermissions.isMindfulnessSupported()
         ) {
-            safeReadMetric(emptyMap()) {
+            runMetricRead(neededMetrics, HealthConnectMetric.MINDFULNESS, metricErrors = metricErrors, fallback = emptyMap()) {
                 MindfulnessReader.readMinutesByDate(
                     syncManager = this,
                     manager = manager,
@@ -310,20 +393,27 @@ class HealthConnectHabitSyncManager(
         } else emptyMap()
 
         val sleepHoursByDate = if (canReadMetric(neededMetrics, HealthConnectMetric.SLEEP)) {
-            safeReadMetric(emptyMap()) { readSleepHoursByWakeDate(manager, startDate, endDate, zone) }
+            runMetricRead(neededMetrics, HealthConnectMetric.SLEEP, metricErrors = metricErrors, fallback = emptyMap()) {
+                readSleepHoursByWakeDate(manager, startDate, endDate, zone)
+            }
         } else emptyMap()
 
         val nutritionHabits = habits.filter { it.healthConnectMetric == HealthConnectMetric.NUTRITION }
         val (nutritionLogCountByDate, nutritionTotalsByDate) = if (
             canReadMetric(neededMetrics, HealthConnectMetric.NUTRITION)
         ) {
-            safeReadMetric(emptyMap<Long, Int>() to emptyMap<Long, DailyNutritionTotals>()) {
+            runMetricRead(
+                neededMetrics,
+                HealthConnectMetric.NUTRITION,
+                metricErrors = metricErrors,
+                fallback = emptyMap<Long, Int>() to emptyMap<Long, DailyNutritionTotals>()
+            ) {
                 readNutritionData(manager, nutritionHabits, startDate, endDate, startInstant, endInstant, zone)
             }
         } else emptyMap<Long, Int>() to emptyMap()
 
         val hydrationOzByDate = if (canReadMetric(neededMetrics, HealthConnectMetric.HYDRATION)) {
-            safeReadMetric(emptyMap()) {
+            runMetricRead(neededMetrics, HealthConnectMetric.HYDRATION, metricErrors = metricErrors, fallback = emptyMap()) {
                 aggregateDailyPeriod(manager, startDate, endDate, HydrationRecord.VOLUME_TOTAL) { volume ->
                     volume.inLiters * US_FL_OZ_PER_LITER
                 }
@@ -331,7 +421,7 @@ class HealthConnectHabitSyncManager(
         } else emptyMap()
 
         val distanceMilesByDate = if (canReadMetric(neededMetrics, HealthConnectMetric.DISTANCE)) {
-            safeReadMetric(emptyMap()) {
+            runMetricRead(neededMetrics, HealthConnectMetric.DISTANCE, metricErrors = metricErrors, fallback = emptyMap()) {
                 aggregateDailyPeriod(manager, startDate, endDate, DistanceRecord.DISTANCE_TOTAL) { length ->
                     length.inMeters / METERS_PER_MILE
                 }
@@ -339,7 +429,7 @@ class HealthConnectHabitSyncManager(
         } else emptyMap()
 
         val activeCaloriesKcalByDate = if (canReadMetric(neededMetrics, HealthConnectMetric.ACTIVE_CALORIES)) {
-            safeReadMetric(emptyMap()) {
+            runMetricRead(neededMetrics, HealthConnectMetric.ACTIVE_CALORIES, metricErrors = metricErrors, fallback = emptyMap()) {
                 aggregateDailyPeriod(
                     manager,
                     startDate,
@@ -352,23 +442,27 @@ class HealthConnectHabitSyncManager(
         } else emptyMap()
 
         val floorsClimbedByDate = if (canReadMetric(neededMetrics, HealthConnectMetric.FLOORS_CLIMBED)) {
-            safeReadMetric(emptyMap()) {
+            runMetricRead(neededMetrics, HealthConnectMetric.FLOORS_CLIMBED, metricErrors = metricErrors, fallback = emptyMap()) {
                 aggregateDailyPeriod(manager, startDate, endDate, FloorsClimbedRecord.FLOORS_CLIMBED_TOTAL) { it }
             }
         } else emptyMap()
 
         val bodyFatPercentByDate = if (canReadMetric(neededMetrics, HealthConnectMetric.BODY_FAT)) {
-            safeReadMetric(emptyMap()) { readBodyFatPercentByDate(startInstant, endInstant, zone) }
+            runMetricRead(neededMetrics, HealthConnectMetric.BODY_FAT, metricErrors = metricErrors, fallback = emptyMap()) {
+                readBodyFatPercentByDate(startInstant, endInstant, zone)
+            }
         } else emptyMap()
 
         val restingHeartRateBpmByDate = if (canReadMetric(neededMetrics, HealthConnectMetric.RESTING_HEART_RATE)) {
-            safeReadMetric(emptyMap()) {
+            runMetricRead(neededMetrics, HealthConnectMetric.RESTING_HEART_RATE, metricErrors = metricErrors, fallback = emptyMap()) {
                 aggregateDailyPeriod(manager, startDate, endDate, RestingHeartRateRecord.BPM_AVG) { it.toDouble() }
             }
         } else emptyMap()
 
         val bloodGlucoseByDate = if (canReadMetric(neededMetrics, HealthConnectMetric.BLOOD_GLUCOSE)) {
-            safeReadMetric(emptyMap()) { readBloodGlucoseByDate(startInstant, endInstant, zone) }
+            runMetricRead(neededMetrics, HealthConnectMetric.BLOOD_GLUCOSE, metricErrors = metricErrors, fallback = emptyMap()) {
+                readBloodGlucoseByDate(startInstant, endInstant, zone)
+            }
         } else emptyMap()
 
         val dailyData = HealthConnectDailyData(
@@ -389,47 +483,48 @@ class HealthConnectHabitSyncManager(
             bloodGlucoseByDate = bloodGlucoseByDate
         )
 
-        var syncedCount = 0
-        val updatedHabitIds = mutableSetOf<Long>()
-        val earliestDateByHabit = mutableMapOf<Long, LocalDate>()
-
-        for (habit in habits) {
-            if (!HealthConnectPermissions.hasPermissionForMetric(appContext, habit.healthConnectMetric)) {
-                continue
-            }
-            var cursor = startDate
-            while (!cursor.isAfter(endDate)) {
-                val epochDay = cursor.toEpochDay()
-                val evaluation = HealthConnectEvaluator.evaluate(
+        return HealthConnectSyncCoordinator.evaluateHabitsIsolated(
+            habits = habits,
+            startDate = startDate,
+            endDate = endDate,
+            hasPermission = { HealthConnectPermissions.hasPermissionForMetric(appContext, it) },
+            isMetricSupported = ::isMetricSupportedOnDevice,
+            metricErrors = metricErrors,
+            evaluateDay = { habit, epochDay ->
+                HealthConnectEvaluator.evaluate(
                     habit = habit,
                     dateEpochDay = epochDay,
                     data = dailyData
                 )
-                if (evaluation != null) {
-                    val applied = repository.upsertHealthConnectHabitLog(
-                        habitId = evaluation.habitId,
-                        dateEpochDay = evaluation.dateEpochDay,
-                        value = evaluation.value,
-                        completed = evaluation.completed
-                    )
-                    if (applied) {
-                        syncedCount++
-                        updatedHabitIds.add(habit.id)
-                        val prevEarliest = earliestDateByHabit[habit.id]
-                        if (prevEarliest == null || cursor.isBefore(prevEarliest)) {
-                            earliestDateByHabit[habit.id] = cursor
-                        }
-                    }
-                }
-                cursor = cursor.plusDays(1)
-            }
-        }
-
-        return RangeSyncOutcome(
-            logsSynced = syncedCount,
-            updatedHabitIds = updatedHabitIds,
-            earliestSyncedDateByHabit = earliestDateByHabit
+            },
+            applyEvaluation = { evaluation ->
+                repository.upsertHealthConnectHabitLog(
+                    habitId = evaluation.habitId,
+                    dateEpochDay = evaluation.dateEpochDay,
+                    value = evaluation.value,
+                    completed = evaluation.completed
+                )
+            },
+            classifyError = ::classifyPlatformError
         )
+    }
+
+    private fun isMetricSupportedOnDevice(metric: HealthConnectMetric): Boolean {
+        return metric != HealthConnectMetric.MINDFULNESS ||
+            HealthConnectPermissions.isMindfulnessSupported()
+    }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private fun classifyPlatformError(
+        metric: HealthConnectMetric,
+        throwable: Throwable
+    ): Pair<HabitSyncIssueKind, String> {
+        if (throwable is HealthConnectException &&
+            throwable.errorCode == HealthConnectException.ERROR_SECURITY
+        ) {
+            return HabitSyncIssueKind.MISSING_PERMISSION to "Permission missing for ${metric.displayName}"
+        }
+        return HealthConnectSyncCoordinator.defaultClassifyError(metric, throwable)
     }
 
     @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
@@ -438,17 +533,24 @@ class HealthConnectHabitSyncManager(
         metric: HealthConnectMetric
     ): Boolean {
         return metric in neededMetrics &&
+            isMetricSupportedOnDevice(metric) &&
             HealthConnectPermissions.hasPermissionForMetric(appContext, metric)
     }
 
-    private inline fun <T> safeReadMetric(fallback: T, block: () -> T): T {
-        return try {
-            block()
-        } catch (_: SecurityException) {
-            fallback
-        } catch (_: HealthConnectException) {
-            fallback
-        } catch (_: LinkageError) {
+    private inline fun <T> runMetricRead(
+        neededMetrics: Set<HealthConnectMetric>,
+        vararg metrics: HealthConnectMetric,
+        metricErrors: MutableMap<HealthConnectMetric, Throwable>,
+        fallback: T,
+        block: () -> T
+    ): T {
+        return runCatching(block).getOrElse { throwable ->
+            if (throwable is CancellationException) throw throwable
+            for (metric in metrics) {
+                if (metric in neededMetrics) {
+                    metricErrors[metric] = throwable
+                }
+            }
             fallback
         }
     }

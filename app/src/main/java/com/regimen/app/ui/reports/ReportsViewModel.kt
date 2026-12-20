@@ -22,11 +22,14 @@ import com.regimen.app.domain.ComplianceReport
 import com.regimen.app.domain.ComplianceReportCalculator
 import com.regimen.app.domain.ReportWindow
 import com.regimen.app.export.RegimenReportFormatter
+import com.regimen.app.healthconnect.HabitSyncIssue
 import com.regimen.app.healthconnect.HealthConnectHabitSyncManager
 import com.regimen.app.healthconnect.HealthConnectPermissions
+import com.regimen.app.healthconnect.HealthConnectSyncCoordinator
 import com.regimen.app.ui.theme.ThemeMode
 import com.regimen.app.ui.theme.ThemePreferences
 import com.regimen.app.ui.theme.ThemeSettings
+import com.regimen.app.widget.RegimenWidgetUpdater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
@@ -53,6 +56,7 @@ data class ReportsUiState(
     val hasAnyHealthConnectPermission: Boolean = false,
     val hasHealthConnectHistoryPermission: Boolean = false,
     val missingHealthConnectMetrics: List<HealthConnectMetric> = emptyList(),
+    val healthConnectSyncIssues: List<HabitSyncIssue> = emptyList(),
     val hasLinkedHealthConnectHabits: Boolean = false,
     val isBackfillingHealthConnect: Boolean = false,
     val backfillStatusMessage: String? = null,
@@ -110,15 +114,17 @@ class ReportsViewModel(
             Triple(supported, anyPerm, historyPerm) to tick
         },
         hcBackfillingState,
-        hcBackfillStatusState
-    ) { permsAndTick, backfilling, backfillStatus ->
+        hcBackfillStatusState,
+        healthConnectSyncManager.lastSyncErrors
+    ) { permsAndTick, backfilling, backfillStatus, syncErrors ->
         HcReportFlags(
             supported = permsAndTick.first.first,
             anyPermission = permsAndTick.first.second,
             historyPermission = permsAndTick.first.third,
             refreshTick = permsAndTick.second,
             backfilling = backfilling,
-            backfillStatus = backfillStatus
+            backfillStatus = backfillStatus,
+            syncErrors = syncErrors
         )
     }
 
@@ -190,6 +196,19 @@ class ReportsViewModel(
             } else {
                 emptyList()
             }
+            val isMindfulnessSupported = flags.hcFlags.supported &&
+                HealthConnectPermissions.isMindfulnessSupported()
+            val hcSyncIssues = activeHabits.mapNotNull { habit ->
+                HealthConnectSyncCoordinator.resolveEffectiveHabitIssue(
+                    habit = habit,
+                    isHealthConnectSupported = flags.hcFlags.supported,
+                    isMindfulnessSupported = isMindfulnessSupported,
+                    hasPermissionForMetric = { metric ->
+                        HealthConnectPermissions.hasPermissionForMetric(appContext, metric)
+                    },
+                    lastSyncErrors = flags.hcFlags.syncErrors
+                )
+            }
             val hasEffectiveHcPermission = flags.hcFlags.supported &&
                 HealthConnectPermissions.hasAnyPermissionForHabits(appContext, activeHabits)
 
@@ -204,6 +223,7 @@ class ReportsViewModel(
                 hasAnyHealthConnectPermission = hasEffectiveHcPermission,
                 hasHealthConnectHistoryPermission = flags.hcFlags.historyPermission,
                 missingHealthConnectMetrics = missingHcMetrics,
+                healthConnectSyncIssues = hcSyncIssues,
                 hasLinkedHealthConnectHabits = hasLinkedHc,
                 isBackfillingHealthConnect = flags.hcFlags.backfilling,
                 backfillStatusMessage = flags.hcFlags.backfillStatus,
@@ -443,10 +463,16 @@ class ReportsViewModel(
 
     fun setThemeMode(mode: ThemeMode) {
         themePreferences.setThemeMode(mode)
+        viewModelScope.launch {
+            RegimenWidgetUpdater.refreshAll(appContext)
+        }
     }
 
     fun setDynamicColor(enabled: Boolean) {
         themePreferences.setDynamicColor(enabled)
+        viewModelScope.launch {
+            RegimenWidgetUpdater.refreshAll(appContext)
+        }
     }
 
     fun setSnoozeMinutes(minutes: Int) {
@@ -475,7 +501,8 @@ class ReportsViewModel(
         val historyPermission: Boolean,
         val refreshTick: Int,
         val backfilling: Boolean,
-        val backfillStatus: String?
+        val backfillStatus: String?,
+        val syncErrors: Map<Long, HabitSyncIssue>
     )
 
     private data class ReportFlags(

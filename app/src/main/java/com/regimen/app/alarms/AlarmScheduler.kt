@@ -110,7 +110,8 @@ class AlarmScheduler(
         timeMinutes: Int,
         scheduledFor: Long,
         nagCount: Int,
-        triggerAtMillis: Long
+        triggerAtMillis: Long,
+        snoozeCount: Int = 0
     ) {
         val pendingIntent = buildSlotReceiverPendingIntent(
             action = AlarmConstants.ACTION_SNOOZE_ALARM,
@@ -119,7 +120,8 @@ class AlarmScheduler(
             timeBlock = timeBlock,
             timeMinutes = timeMinutes,
             scheduledFor = scheduledFor,
-            nagCount = nagCount
+            nagCount = nagCount,
+            snoozeCount = snoozeCount
         )
         scheduleExact(triggerAtMillis, pendingIntent)
     }
@@ -169,8 +171,10 @@ class AlarmScheduler(
         val slotId = AlarmConstants.slotNotificationId(dateEpochDay, timeBlock, timeMinutes)
         if (pending.isEmpty()) {
             cancelSlotNagsAndSnooze(dateEpochDay, timeBlock, timeMinutes)
+            reminderPreferences.clearSlotSnoozeCount(dateEpochDay, timeBlock, timeMinutes)
         } else if (NotificationHelper.isNotificationActive(context, slotId)) {
             val snoozeMinutes = reminderPreferences.getSettings().snoozeMinutes
+            val snoozeCount = reminderPreferences.getSlotSnoozeCount(dateEpochDay, timeBlock, timeMinutes)
             val scheduledFor = AlarmTimeCalculator.scheduledForDateMillis(date, timeMinutes, zone)
             NotificationHelper.showGroupedMedicationReminder(
                 context = context,
@@ -180,9 +184,10 @@ class AlarmScheduler(
                 scheduledFor = scheduledFor,
                 pendingCount = pending.size,
                 nagCount = 0,
-                isSnoozed = false,
+                isSnoozed = snoozeCount > 0,
                 snoozeMinutes = snoozeMinutes,
-                onlyAlertOnce = true
+                onlyAlertOnce = true,
+                snoozeCount = snoozeCount
             )
         }
     }
@@ -277,7 +282,8 @@ class AlarmScheduler(
         timeBlock: TimeBlock,
         timeMinutes: Int,
         scheduledFor: Long,
-        nagCount: Int
+        nagCount: Int,
+        snoozeCount: Int = 0
     ): PendingIntent {
         val intent = Intent(context, MedAlarmReceiver::class.java).apply {
             this.action = action
@@ -286,6 +292,7 @@ class AlarmScheduler(
             putExtra(AlarmConstants.EXTRA_TIME_MINUTES, timeMinutes)
             putExtra(AlarmConstants.EXTRA_SCHEDULED_FOR, scheduledFor)
             putExtra(AlarmConstants.EXTRA_NAG_COUNT, nagCount)
+            putExtra(AlarmConstants.EXTRA_SNOOZE_COUNT, snoozeCount)
         }
         return PendingIntent.getBroadcast(
             context,

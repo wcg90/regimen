@@ -68,6 +68,7 @@ import com.regimen.app.data.model.HabitComparisonMode
 import com.regimen.app.data.model.HabitFrequencyType
 import com.regimen.app.data.model.HabitType
 import com.regimen.app.data.model.HealthConnectMetric
+import com.regimen.app.healthconnect.HabitSyncIssueKind
 import com.regimen.app.ui.meds.MedFormatters
 import java.time.LocalDate
 
@@ -270,7 +271,8 @@ fun HabitsScreen(
             onDelete = {
                 detailHabitId = null
                 viewModel.deleteHabit(item.habit.id)
-            }
+            },
+            onManageHealthConnectPermissions = onRequestHealthConnectPermissions
         )
     }
 
@@ -622,15 +624,28 @@ private fun HabitCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     if (habit.healthConnectMetric != HealthConnectMetric.NONE) {
+                        val issue = item.syncIssue
+                        val badgeContainer = when (issue?.kind) {
+                            HabitSyncIssueKind.SYNC_ERROR -> MaterialTheme.colorScheme.errorContainer
+                            HabitSyncIssueKind.MISSING_PERMISSION,
+                            HabitSyncIssueKind.UNSUPPORTED_METRIC -> MaterialTheme.colorScheme.tertiaryContainer
+                            null -> MaterialTheme.colorScheme.secondaryContainer
+                        }
+                        val badgeContent = when (issue?.kind) {
+                            HabitSyncIssueKind.SYNC_ERROR -> MaterialTheme.colorScheme.onErrorContainer
+                            HabitSyncIssueKind.MISSING_PERMISSION,
+                            HabitSyncIssueKind.UNSUPPORTED_METRIC -> MaterialTheme.colorScheme.onTertiaryContainer
+                            null -> MaterialTheme.colorScheme.onSecondaryContainer
+                        }
                         Surface(
-                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            color = badgeContainer,
                             shape = MaterialTheme.shapes.small
                         ) {
                             Text(
-                                text = "HC",
+                                text = if (issue != null) "HC !" else "HC",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                color = badgeContent,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
                             )
                         }

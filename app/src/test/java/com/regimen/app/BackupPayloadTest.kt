@@ -15,7 +15,13 @@ import com.regimen.app.data.model.MedLogStatus
 import com.regimen.app.data.model.NutritionSubtype
 import com.regimen.app.data.model.TimeBlock
 import com.regimen.app.data.model.WorkoutSubtype
+import com.regimen.app.healthconnect.DailyNutritionTotals
+import com.regimen.app.healthconnect.ExerciseSessionSample
+import com.regimen.app.healthconnect.HealthConnectDailyData
+import com.regimen.app.healthconnect.HealthConnectEvaluator
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -325,6 +331,319 @@ class BackupPayloadTest {
         val json = BackupPayload.toJson(original)
         val parsed = BackupPayload.fromJson(json)
         assertEquals(original, parsed)
+    }
+
+    @Test
+    fun v1ThroughV4BackupFixturesRoundTripThroughV5WithoutDataLoss() {
+        val fixtures = listOf(
+            // v1: medications, schedules, and med logs only
+            """
+                {
+                  "schemaVersion": 1,
+                  "exportedAt": 1796500000000,
+                  "medications": [
+                    {
+                      "id": 1,
+                      "name": "Lisinopril",
+                      "currentDosage": "10",
+                      "unit": "mg",
+                      "isPrn": false,
+                      "pillCount": 28.0,
+                      "refillThreshold": 7.0,
+                      "isActive": true
+                    }
+                  ],
+                  "schedules": [
+                    {
+                      "id": 11,
+                      "medId": 1,
+                      "timeBlock": "MORNING",
+                      "timeMinutes": 480,
+                      "daysOfWeekMask": 127,
+                      "nagIntervalMinutes": 15
+                    }
+                  ],
+                  "logs": [
+                    {
+                      "id": 101,
+                      "medId": 1,
+                      "scheduleId": 11,
+                      "scheduledFor": 1796400000000,
+                      "loggedAt": 1796400060000,
+                      "status": "TAKEN",
+                      "dosageSnapshot": "10 mg",
+                      "quantityTaken": 1.0
+                    }
+                  ]
+                }
+            """.trimIndent(),
+            // v2: adds habits and habitLogs without reminderTimeMinutes, skipped, subtype, comparisonMode
+            """
+                {
+                  "schemaVersion": 2,
+                  "exportedAt": 1796600000000,
+                  "medications": [
+                    {
+                      "id": 1,
+                      "name": "Vitamin D",
+                      "currentDosage": "2000",
+                      "unit": "IU",
+                      "isPrn": false,
+                      "pillCount": 60.0,
+                      "refillThreshold": 10.0,
+                      "isActive": true
+                    }
+                  ],
+                  "schedules": [],
+                  "logs": [],
+                  "habits": [
+                    {
+                      "id": 21,
+                      "name": "Daily Steps",
+                      "type": "NUMERIC",
+                      "targetValue": 8000.0,
+                      "unit": "steps",
+                      "frequencyType": "DAILY",
+                      "frequencyTarget": 1,
+                      "healthConnectMetric": "STEPS",
+                      "sortOrder": 0,
+                      "isArchived": false,
+                      "createdAt": 1796000000000
+                    }
+                  ],
+                  "habitLogs": [
+                    {
+                      "id": 201,
+                      "habitId": 21,
+                      "dateEpochDay": 20795,
+                      "value": 8500.0,
+                      "completed": true,
+                      "source": "HEALTH_CONNECT",
+                      "updatedAt": 1796590000000
+                    }
+                  ]
+                }
+            """.trimIndent(),
+            // v3: adds reminderTimeMinutes, still lacks skipped, subtype, comparisonMode
+            """
+                {
+                  "schemaVersion": 3,
+                  "exportedAt": 1796700000000,
+                  "medications": [],
+                  "schedules": [],
+                  "logs": [],
+                  "habits": [
+                    {
+                      "id": 31,
+                      "name": "Evening Walk",
+                      "type": "NUMERIC",
+                      "targetValue": 30.0,
+                      "unit": "min",
+                      "frequencyType": "WEEKDAYS",
+                      "frequencyTarget": 1,
+                      "healthConnectMetric": "WALK_SESSION",
+                      "sortOrder": 1,
+                      "isArchived": false,
+                      "createdAt": 1796100000000,
+                      "reminderTimeMinutes": 1080
+                    }
+                  ],
+                  "habitLogs": [
+                    {
+                      "id": 301,
+                      "habitId": 31,
+                      "dateEpochDay": 20796,
+                      "value": 35.0,
+                      "completed": true,
+                      "source": "HEALTH_CONNECT",
+                      "updatedAt": 1796690000000
+                    }
+                  ]
+                }
+            """.trimIndent(),
+            // v4: adds skipped flag on habitLogs, still lacks subtype and comparisonMode
+            """
+                {
+                  "schemaVersion": 4,
+                  "exportedAt": 1796800000000,
+                  "medications": [],
+                  "schedules": [],
+                  "logs": [],
+                  "habits": [
+                    {
+                      "id": 41,
+                      "name": "Weigh In",
+                      "type": "NUMERIC",
+                      "targetValue": 180.0,
+                      "unit": "lb",
+                      "frequencyType": "X_PER_WEEK",
+                      "frequencyTarget": 3,
+                      "healthConnectMetric": "WEIGHT",
+                      "sortOrder": 2,
+                      "isArchived": false,
+                      "createdAt": 1796200000000,
+                      "reminderTimeMinutes": 450
+                    }
+                  ],
+                  "habitLogs": [
+                    {
+                      "id": 401,
+                      "habitId": 41,
+                      "dateEpochDay": 20797,
+                      "value": 178.4,
+                      "completed": false,
+                      "skipped": true,
+                      "source": "MANUAL",
+                      "updatedAt": 1796790000000
+                    }
+                  ]
+                }
+            """.trimIndent()
+        )
+
+        fixtures.forEachIndexed { index, fixtureJson ->
+            val expectedVersion = index + 1
+            val parsed = BackupPayload.fromJson(fixtureJson)
+            assertEquals(expectedVersion, parsed.schemaVersion)
+            parsed.habits.forEach { habit ->
+                assertEquals(HabitComparisonMode.AT_LEAST, habit.comparisonMode)
+                assertNull(habit.healthConnectSubtype)
+            }
+            if (expectedVersion <= 3) {
+                parsed.habitLogs.forEach { log ->
+                    assertEquals(false, log.skipped)
+                }
+            }
+            if (expectedVersion == 4) {
+                assertTrue(parsed.habitLogs.single().skipped)
+            }
+
+            val upgradedToV5 = parsed.copy(schemaVersion = BackupPayload.CURRENT_SCHEMA_VERSION)
+            val reSerialized = BackupPayload.toJson(upgradedToV5)
+            val roundTripped = BackupPayload.fromJson(reSerialized)
+            assertEquals(upgradedToV5, roundTripped)
+        }
+    }
+
+    @Test
+    fun preV5BackupHabitsWithMissingNullOrBlankRuleFieldsEvaluateInV5RuleEngine() {
+        val preV5Json = """
+            {
+              "schemaVersion": 4,
+              "exportedAt": 1797000000000,
+              "medications": [],
+              "schedules": [],
+              "logs": [],
+              "habits": [
+                {
+                  "id": 1,
+                  "name": "Steps (omitted fields)",
+                  "type": "NUMERIC",
+                  "targetValue": 8000.0,
+                  "unit": "steps",
+                  "frequencyType": "DAILY",
+                  "frequencyTarget": 1,
+                  "healthConnectMetric": "STEPS",
+                  "sortOrder": 0,
+                  "isArchived": false,
+                  "createdAt": 1796000000000,
+                  "reminderTimeMinutes": 540
+                },
+                {
+                  "id": 2,
+                  "name": "Weight (null fields)",
+                  "type": "NUMERIC",
+                  "targetValue": 175.0,
+                  "unit": "lb",
+                  "frequencyType": "DAILY",
+                  "frequencyTarget": 1,
+                  "healthConnectMetric": "WEIGHT",
+                  "sortOrder": 1,
+                  "isArchived": false,
+                  "createdAt": 1796000000000,
+                  "reminderTimeMinutes": null,
+                  "healthConnectSubtype": null,
+                  "comparisonMode": null
+                },
+                {
+                  "id": 3,
+                  "name": "Walk (blank fields)",
+                  "type": "NUMERIC",
+                  "targetValue": 20.0,
+                  "unit": "min",
+                  "frequencyType": "DAILY",
+                  "frequencyTarget": 1,
+                  "healthConnectMetric": "WALK_SESSION",
+                  "sortOrder": 2,
+                  "isArchived": false,
+                  "createdAt": 1796000000000,
+                  "healthConnectSubtype": "   ",
+                  "comparisonMode": ""
+                },
+                {
+                  "id": 4,
+                  "name": "Workout (default ANY)",
+                  "type": "NUMERIC",
+                  "targetValue": 30.0,
+                  "unit": "min",
+                  "frequencyType": "DAILY",
+                  "frequencyTarget": 1,
+                  "healthConnectMetric": "WORKOUT",
+                  "sortOrder": 3,
+                  "isArchived": false,
+                  "createdAt": 1796000000000
+                },
+                {
+                  "id": 5,
+                  "name": "Nutrition (default ANY_LOG)",
+                  "type": "NUMERIC",
+                  "targetValue": 2.0,
+                  "unit": "meals",
+                  "frequencyType": "DAILY",
+                  "frequencyTarget": 1,
+                  "healthConnectMetric": "NUTRITION",
+                  "sortOrder": 4,
+                  "isArchived": false,
+                  "createdAt": 1796000000000,
+                  "healthConnectSubtype": "",
+                  "comparisonMode": "  "
+                }
+              ],
+              "habitLogs": []
+            }
+        """.trimIndent()
+
+        val parsed = BackupPayload.fromJson(preV5Json)
+        assertEquals(5, parsed.habits.size)
+        parsed.habits.forEach { habit ->
+            assertEquals(HabitComparisonMode.AT_LEAST, habit.comparisonMode)
+            assertNull(habit.healthConnectSubtype)
+        }
+
+        assertEquals(WorkoutSubtype.ANY, WorkoutSubtype.fromRaw(parsed.habits[3].healthConnectSubtype))
+        assertEquals(NutritionSubtype.ANY_LOG, NutritionSubtype.fromRaw(parsed.habits[4].healthConnectSubtype))
+
+        val epochDay = 20_800L
+        val dailyData = HealthConnectDailyData(
+            stepsByDate = mapOf(epochDay to 9_200L),
+            weightSamplesByDate = mapOf(epochDay to listOf(1_000L to 80_000.0)),
+            exerciseSessionsByDate = mapOf(
+                epochDay to listOf(
+                    ExerciseSessionSample(
+                        subtypes = setOf(WorkoutSubtype.WALKING),
+                        durationMinutes = 35.0
+                    )
+                )
+            ),
+            nutritionLogCountByDate = mapOf(epochDay to 3),
+            nutritionTotalsByDate = mapOf(epochDay to DailyNutritionTotals(caloriesKcal = 2000.0))
+        )
+
+        parsed.habits.forEach { habit ->
+            val evaluation = HealthConnectEvaluator.evaluate(habit, epochDay, dailyData)
+            assertNotNull("Expected evaluation for habit ${habit.name}", evaluation)
+            assertTrue("Expected habit ${habit.name} to complete", evaluation!!.completed)
+        }
     }
 
     @Test(expected = IllegalArgumentException::class)

@@ -59,7 +59,8 @@ object NotificationHelper {
         nagCount: Int,
         isSnoozed: Boolean,
         snoozeMinutes: Int,
-        onlyAlertOnce: Boolean
+        onlyAlertOnce: Boolean,
+        snoozeCount: Int = 0
     ) {
         ensureChannel(context)
         if (!hasNotificationPermission(context)) return
@@ -70,7 +71,8 @@ object NotificationHelper {
             pendingCount = pendingCount,
             nagCount = nagCount,
             isSnoozed = isSnoozed,
-            snoozeMinutes = snoozeMinutes
+            snoozeMinutes = snoozeMinutes,
+            snoozeCount = snoozeCount
         )
 
         val contentIntent = Intent(context, MainActivity::class.java).apply {
@@ -105,6 +107,7 @@ object NotificationHelper {
             putExtra(AlarmConstants.EXTRA_SCHEDULED_FOR, scheduledFor)
             putExtra(AlarmConstants.EXTRA_NAG_COUNT, nagCount)
             putExtra(AlarmConstants.EXTRA_SNOOZE_MINUTES, snoozeMinutes)
+            putExtra(AlarmConstants.EXTRA_SNOOZE_COUNT, snoozeCount)
         }
         val snoozePendingIntent = PendingIntent.getBroadcast(
             context,
@@ -113,7 +116,21 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notification = NotificationCompat.Builder(context, AlarmConstants.CHANNEL_ID_MED_REMINDERS)
+        val skipIntent = Intent(context, NotificationActionReceiver::class.java).apply {
+            action = AlarmConstants.ACTION_NOTIFICATION_SKIP_BLOCK
+            putExtra(AlarmConstants.EXTRA_DATE_EPOCH_DAY, dateEpochDay)
+            putExtra(AlarmConstants.EXTRA_TIME_BLOCK, timeBlock.name)
+            putExtra(AlarmConstants.EXTRA_TIME_MINUTES, timeMinutes)
+            putExtra(AlarmConstants.EXTRA_SCHEDULED_FOR, scheduledFor)
+        }
+        val skipPendingIntent = PendingIntent.getBroadcast(
+            context,
+            AlarmConstants.slotSkipActionRequestCode(slotId),
+            skipIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val builder = NotificationCompat.Builder(context, AlarmConstants.CHANNEL_ID_MED_REMINDERS)
             .setSmallIcon(R.drawable.ic_notification_pill)
             .setContentTitle(copy.title)
             .setContentText(copy.body)
@@ -123,8 +140,11 @@ object NotificationHelper {
             .setOnlyAlertOnce(onlyAlertOnce)
             .setContentIntent(contentPendingIntent)
             .addAction(0, copy.primaryActionLabel, takenPendingIntent)
-            .addAction(0, copy.snoozeActionLabel, snoozePendingIntent)
-            .build()
+        copy.snoozeActionLabel?.let { snoozeLabel ->
+            builder.addAction(0, snoozeLabel, snoozePendingIntent)
+        }
+        builder.addAction(0, copy.skipActionLabel, skipPendingIntent)
+        val notification = builder.build()
 
         try {
             NotificationManagerCompat.from(context).notify(slotId, notification)
@@ -191,6 +211,19 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val skipIntent = Intent(context, NotificationActionReceiver::class.java).apply {
+            action = AlarmConstants.ACTION_NOTIFICATION_SKIP_BLOCK
+            putExtra(AlarmConstants.EXTRA_SCHEDULE_ID, schedule.id)
+            putExtra(AlarmConstants.EXTRA_MED_ID, medication.id)
+            putExtra(AlarmConstants.EXTRA_SCHEDULED_FOR, scheduledFor)
+        }
+        val skipPendingIntent = PendingIntent.getBroadcast(
+            context,
+            AlarmConstants.skipActionRequestCode(schedule.id),
+            skipIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
         val dosageText = medication.formattedDosage()
         val title = if (dosageText.isNotEmpty()) {
             "${medication.name} • $dosageText"
@@ -215,6 +248,7 @@ object NotificationHelper {
             .setContentIntent(contentPendingIntent)
             .addAction(0, "Taken", takenPendingIntent)
             .addAction(0, "Snooze 15m", snoozePendingIntent)
+            .addAction(0, "Skip", skipPendingIntent)
             .build()
 
         try {

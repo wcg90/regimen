@@ -66,6 +66,7 @@ import com.regimen.app.alarms.ReminderSettings
 import com.regimen.app.backup.AutoBackupSettings
 import com.regimen.app.backup.BackupManager
 import com.regimen.app.data.model.TimeBlock
+import com.regimen.app.healthconnect.HabitSyncIssueKind
 import com.regimen.app.healthconnect.HealthConnectPermissions
 import com.regimen.app.ui.meds.MedFormatters
 import com.regimen.app.ui.reports.ReportsViewModel
@@ -399,14 +400,52 @@ fun SettingsScreen(
                                 actionLabel = if (state.hasAnyHealthConnectPermission) "Manage" else "Connect",
                                 onAction = onRequestHealthConnectPermissions
                             )
-                            if (state.missingHealthConnectMetrics.isNotEmpty()) {
-                                Text(
-                                    text = "Missing permissions for active habits: ${
-                                        state.missingHealthConnectMetrics.joinToString(", ") { it.displayName }
-                                    }",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.tertiary
-                                )
+                            if (state.healthConnectSyncIssues.isNotEmpty()) {
+                                val hasSyncError = state.healthConnectSyncIssues.any {
+                                    it.kind == HabitSyncIssueKind.SYNC_ERROR
+                                }
+                                val badgeContainer = if (hasSyncError) {
+                                    MaterialTheme.colorScheme.errorContainer
+                                } else {
+                                    MaterialTheme.colorScheme.tertiaryContainer
+                                }
+                                val badgeContent = if (hasSyncError) {
+                                    MaterialTheme.colorScheme.onErrorContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onTertiaryContainer
+                                }
+                                Surface(
+                                    color = badgeContainer,
+                                    shape = MaterialTheme.shapes.small,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.Top,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.WarningAmber,
+                                            contentDescription = null,
+                                            tint = badgeContent,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(
+                                                text = "Rule sync warnings (${state.healthConnectSyncIssues.size})",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = badgeContent
+                                            )
+                                            state.healthConnectSyncIssues.forEach { issue ->
+                                                Text(
+                                                    text = "${issue.habitName}: ${issue.message}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = badgeContent
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                             if (state.hasAnyHealthConnectPermission && !state.hasHealthConnectHistoryPermission) {
                                 Text(

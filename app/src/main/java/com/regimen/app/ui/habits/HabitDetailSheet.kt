@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -41,6 +42,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -64,6 +66,8 @@ import com.regimen.app.data.model.HabitLogSource
 import com.regimen.app.data.model.HabitType
 import com.regimen.app.data.model.HealthConnectMetric
 import com.regimen.app.domain.HabitCalendarHelper
+import com.regimen.app.healthconnect.HabitSyncIssue
+import com.regimen.app.healthconnect.HabitSyncIssueKind
 import com.regimen.app.ui.meds.MedFormatters
 import java.time.LocalDate
 import java.time.YearMonth
@@ -82,7 +86,8 @@ fun HabitDetailSheet(
     onSetNumericDateValue: (Long, Double) -> Unit,
     onEdit: () -> Unit,
     onArchive: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onManageHealthConnectPermissions: (() -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val habit = item.habit
@@ -133,6 +138,17 @@ fun HabitDetailSheet(
                     text = subtitle,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            item.syncIssue?.let { issue ->
+                HabitSyncWarningBadge(
+                    issue = issue,
+                    onManagePermissions = if (issue.kind == HabitSyncIssueKind.MISSING_PERMISSION) {
+                        onManageHealthConnectPermissions
+                    } else {
+                        null
+                    }
                 )
             }
 
@@ -634,6 +650,70 @@ private fun NumericDateValueDialog(
             }
         }
     )
+}
+
+@Composable
+private fun HabitSyncWarningBadge(
+    issue: HabitSyncIssue,
+    onManagePermissions: (() -> Unit)?
+) {
+    val isError = issue.kind == HabitSyncIssueKind.SYNC_ERROR
+    val containerColor = if (isError) {
+        MaterialTheme.colorScheme.errorContainer
+    } else {
+        MaterialTheme.colorScheme.tertiaryContainer
+    }
+    val contentColor = if (isError) {
+        MaterialTheme.colorScheme.onErrorContainer
+    } else {
+        MaterialTheme.colorScheme.onTertiaryContainer
+    }
+    val title = when (issue.kind) {
+        HabitSyncIssueKind.MISSING_PERMISSION -> "Health Connect permission required"
+        HabitSyncIssueKind.UNSUPPORTED_METRIC -> "Metric unsupported on this device"
+        HabitSyncIssueKind.SYNC_ERROR -> "Last Health Connect sync failed"
+    }
+
+    Surface(
+        color = containerColor,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.WarningAmber,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(18.dp)
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = contentColor
+                )
+                Text(
+                    text = issue.message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = contentColor
+                )
+            }
+            if (onManagePermissions != null) {
+                TextButton(onClick = onManagePermissions) {
+                    Text(text = "Grant", color = contentColor)
+                }
+            }
+        }
+    }
 }
 
 private val WEEKDAY_LABELS = listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")

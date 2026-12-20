@@ -417,6 +417,69 @@ class RegimenRepository(
         onDataChanged()
     }
 
+    suspend fun skipAllForTimeBlock(
+        doses: List<Pair<Long, Long>>,
+        nowMillis: Long = System.currentTimeMillis()
+    ) {
+        if (doses.isEmpty()) return
+        val resolvedScheduleIds = mutableListOf<Long>()
+        val affectedSlots = LinkedHashSet<Triple<Long, TimeBlock, Int>>()
+        val zone = ZoneId.systemDefault()
+
+        database.withTransaction {
+            for ((scheduleId, scheduledFor) in doses) {
+                val (dayStart, dayEnd) = AlarmTimeCalculator.dayRangeMillis(scheduledFor)
+                val schedule = scheduleDao.getById(scheduleId) ?: continue
+                val med = medicationDao.getById(schedule.medId) ?: continue
+                val dateEpochDay = Instant.ofEpochMilli(scheduledFor).atZone(zone).toLocalDate().toEpochDay()
+                affectedSlots.add(Triple(dateEpochDay, schedule.timeBlock, schedule.timeMinutes))
+                val existingLogs = logDao.getLogsForScheduleInRange(scheduleId, dayStart, dayEnd)
+                val primary = existingLogs.firstOrNull()
+                val extras = existingLogs.drop(1)
+
+                if (primary?.status == MedLogStatus.TAKEN) {
+                    continue
+                }
+
+                val extraTakenQty = cleanupExtraScheduleLogs(extras)
+                if (extraTakenQty > 0.0) {
+                    medicationDao.updatePillCount(med.id, (med.pillCount + extraTakenQty).coerceAtLeast(0.0))
+                }
+                if (primary == null) {
+                    logDao.insert(
+                        MedLog(
+                            medId = med.id,
+                            scheduleId = scheduleId,
+                            scheduledFor = scheduledFor,
+                            loggedAt = nowMillis,
+                            status = MedLogStatus.SKIPPED,
+                            dosageSnapshot = med.formattedDosage(),
+                            quantityTaken = 0.0
+                        )
+                    )
+                } else if (primary.status != MedLogStatus.SKIPPED) {
+                    logDao.update(
+                        primary.copy(
+                            loggedAt = nowMillis,
+                            status = MedLogStatus.SKIPPED,
+                            dosageSnapshot = med.formattedDosage(),
+                            quantityTaken = 0.0
+                        )
+                    )
+                }
+                resolvedScheduleIds.add(scheduleId)
+            }
+        }
+
+        for (scheduleId in resolvedScheduleIds) {
+            alarmCoordinator.cancelPendingNagsAndSnooze(scheduleId)
+        }
+        for ((epochDay, block, minutes) in affectedSlots) {
+            alarmCoordinator.syncSlotNotification(database, epochDay, block, minutes)
+        }
+        onDataChanged()
+    }
+
     private suspend fun cleanupExtraScheduleLogs(logs: List<MedLog>): Double {
         var takenQty = 0.0
         for (log in logs) {
