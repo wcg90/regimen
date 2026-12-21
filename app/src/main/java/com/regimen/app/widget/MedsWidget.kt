@@ -5,7 +5,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.glance.Button
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
@@ -25,6 +24,7 @@ import androidx.glance.appwidget.lazy.items
 import androidx.glance.appwidget.provideContent
 import androidx.glance.background
 import androidx.glance.layout.Alignment
+import androidx.glance.layout.Box
 import androidx.glance.layout.Column
 import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
@@ -74,15 +74,22 @@ class MedsWidget : GlanceAppWidget() {
     )
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
+        val app = context.applicationContext as RegimenApplication
+        val themeSettings = app.container.themePreferences.settings.value
         val snapshot = withContext(Dispatchers.IO) {
             loadSnapshot(context)
         }
 
         provideContent {
-            RegimenGlanceTheme.Apply {
+            RegimenGlanceTheme.Apply(themeSettings) {
                 val size = LocalSize.current
                 val showSingleCard = size.height < 120.dp
-                MedsWidgetContent(snapshot = snapshot, showSingleCard = showSingleCard)
+                val isCompactWidth = size.width < 160.dp
+                MedsWidgetContent(
+                    snapshot = snapshot,
+                    showSingleCard = showSingleCard,
+                    isCompactWidth = isCompactWidth
+                )
             }
         }
     }
@@ -150,62 +157,42 @@ class MedsWidget : GlanceAppWidget() {
     @Composable
     private fun MedsWidgetContent(
         snapshot: MedsWidgetSnapshot,
-        showSingleCard: Boolean
+        showSingleCard: Boolean,
+        isCompactWidth: Boolean
     ) {
-        Column(
-            modifier = GlanceModifier
-                .fillMaxSize()
-                .background(GlanceTheme.colors.background)
-                .cornerRadius(16.dp)
-                .padding(10.dp)
-        ) {
-            if (snapshot.totalTodayCount == 0) {
-                Column(
-                    modifier = GlanceModifier
-                        .fillMaxSize()
-                        .clickable(actionStartActivity<MainActivity>()),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = "No doses scheduled today",
-                        style = TextStyle(
-                            color = GlanceTheme.colors.onSurfaceVariant,
-                            fontSize = 13.sp
-                        )
-                    )
-                }
-            } else if (snapshot.pendingGroups.isEmpty()) {
-                Column(
-                    modifier = GlanceModifier
-                        .fillMaxSize()
-                        .clickable(actionStartActivity<MainActivity>()),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = "All caught up",
-                        style = TextStyle(
-                            color = GlanceTheme.colors.primary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    )
-                    Text(
-                        text = "${snapshot.takenTodayCount}/${snapshot.totalTodayCount} taken today",
-                        style = TextStyle(
-                            color = GlanceTheme.colors.onSurfaceVariant,
-                            fontSize = 11.sp
-                        )
-                    )
-                }
-            } else if (showSingleCard) {
-                MedGroupRow(
-                    group = snapshot.pendingGroups.first(),
-                    moreCount = (snapshot.pendingGroups.size - 1).coerceAtLeast(0),
-                    modifier = GlanceModifier.fillMaxSize()
+        if (snapshot.totalTodayCount == 0) {
+            Box(
+                modifier = GlanceModifier
+                    .regimenWidgetSurface()
+                    .padding(14.dp)
+            ) {
+                WidgetEmptyState(title = "No doses scheduled today")
+            }
+        } else if (snapshot.pendingGroups.isEmpty()) {
+            Box(
+                modifier = GlanceModifier
+                    .regimenWidgetSurface()
+                    .padding(14.dp)
+            ) {
+                WidgetEmptyState(
+                    title = "All caught up",
+                    subtitle = "${snapshot.takenTodayCount}/${snapshot.totalTodayCount} taken today"
                 )
-            } else {
+            }
+        } else if (showSingleCard) {
+            MedGroupRow(
+                group = snapshot.pendingGroups.first(),
+                moreCount = (snapshot.pendingGroups.size - 1).coerceAtLeast(0),
+                isSingleCard = true,
+                isCompactWidth = isCompactWidth,
+                modifier = GlanceModifier.regimenWidgetSurface()
+            )
+        } else {
+            Column(
+                modifier = GlanceModifier
+                    .regimenWidgetSurface()
+                    .padding(12.dp)
+            ) {
                 Row(
                     modifier = GlanceModifier
                         .fillMaxWidth()
@@ -215,8 +202,8 @@ class MedsWidget : GlanceAppWidget() {
                     Text(
                         text = "Meds",
                         style = TextStyle(
-                            color = GlanceTheme.colors.onBackground,
-                            fontSize = 14.sp,
+                            color = GlanceTheme.colors.onPrimaryContainer,
+                            fontSize = 15.sp,
                             fontWeight = FontWeight.Bold
                         ),
                         modifier = GlanceModifier.defaultWeight()
@@ -224,21 +211,27 @@ class MedsWidget : GlanceAppWidget() {
                     Text(
                         text = "${snapshot.takenTodayCount}/${snapshot.totalTodayCount}",
                         style = TextStyle(
-                            color = GlanceTheme.colors.primary,
-                            fontSize = 12.sp,
+                            color = GlanceTheme.colors.onPrimaryContainer,
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.Medium
                         )
                     )
                 }
-                Spacer(GlanceModifier.height(4.dp))
+                Spacer(GlanceModifier.height(6.dp))
                 LazyColumn(modifier = GlanceModifier.fillMaxSize()) {
                     items(snapshot.pendingGroups, itemId = { it.timeBlock.ordinal.toLong() }) { group ->
-                        MedGroupRow(
-                            group = group,
+                        Box(
                             modifier = GlanceModifier
                                 .fillMaxWidth()
-                                .padding(vertical = 2.dp)
-                        )
+                                .padding(vertical = 3.dp)
+                        ) {
+                            MedGroupRow(
+                                group = group,
+                                isSingleCard = false,
+                                isCompactWidth = isCompactWidth,
+                                modifier = GlanceModifier.fillMaxWidth()
+                            )
+                        }
                     }
                 }
             }
@@ -249,13 +242,25 @@ class MedsWidget : GlanceAppWidget() {
     private fun MedGroupRow(
         group: WidgetMedGroupRow,
         moreCount: Int = 0,
+        isSingleCard: Boolean,
+        isCompactWidth: Boolean,
         modifier: GlanceModifier
     ) {
+        val rowModifier = if (isSingleCard) {
+            modifier.padding(
+                start = if (isCompactWidth) 10.dp else 18.dp,
+                end = if (isCompactWidth) 10.dp else 12.dp,
+                top = 12.dp,
+                bottom = 12.dp
+            )
+        } else {
+            modifier
+                .background(GlanceTheme.colors.widgetBackground)
+                .cornerRadius(16.dp)
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+        }
         Row(
-            modifier = modifier
-                .background(GlanceTheme.colors.surfaceVariant)
-                .cornerRadius(12.dp)
-                .padding(horizontal = 10.dp, vertical = 6.dp),
+            modifier = rowModifier,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(
@@ -267,11 +272,22 @@ class MedsWidget : GlanceAppWidget() {
                     text = "${group.timeBlock.displayName} (${group.pendingCount})",
                     maxLines = 1,
                     style = TextStyle(
-                        color = GlanceTheme.colors.onSurface,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium
+                        color = if (isSingleCard) {
+                            GlanceTheme.colors.onPrimaryContainer
+                        } else {
+                            GlanceTheme.colors.onSurface
+                        },
+                        fontSize = when {
+                            isSingleCard && isCompactWidth -> 13.sp
+                            isSingleCard -> 15.sp
+                            else -> 14.sp
+                        },
+                        fontWeight = if (isSingleCard) FontWeight.Bold else FontWeight.Medium
                     )
                 )
+                if (isSingleCard) {
+                    Spacer(GlanceModifier.height(2.dp))
+                }
                 val timeLabel = MedFormatters.formatMinutesOfDay(group.dueMinutes)
                 val baseSubtitle = if (group.isOverdue) {
                     "Overdue • $timeLabel • ${group.medNamesSummary}"
@@ -285,27 +301,33 @@ class MedsWidget : GlanceAppWidget() {
                 }
                 Text(
                     text = subtitle,
-                    maxLines = 1,
+                    maxLines = if (isSingleCard) 2 else 1,
                     style = TextStyle(
                         color = if (group.isOverdue) {
                             GlanceTheme.colors.tertiary
                         } else {
                             GlanceTheme.colors.onSurfaceVariant
                         },
-                        fontSize = 11.sp
+                        fontSize = when {
+                            isSingleCard && isCompactWidth -> 11.sp
+                            isSingleCard -> 12.sp
+                            else -> 11.sp
+                        },
+                        fontWeight = if (isSingleCard) FontWeight.Medium else FontWeight.Normal
                     )
                 )
             }
 
-            Spacer(GlanceModifier.width(6.dp))
+            Spacer(GlanceModifier.width(if (isSingleCard && !isCompactWidth) 10.dp else 6.dp))
 
-            Button(
+            WidgetActionButton(
                 text = if (group.pendingCount > 1) "Take All" else "Take",
                 onClick = actionRunCallback<TakeAllBlockWidgetAction>(
                     actionParametersOf(
                         PARAM_TIME_BLOCK to group.timeBlock.name
                     )
-                )
+                ),
+                compact = !isSingleCard || isCompactWidth
             )
         }
     }

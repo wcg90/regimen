@@ -5,7 +5,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.glance.Button
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
@@ -25,6 +24,7 @@ import androidx.glance.appwidget.lazy.items
 import androidx.glance.appwidget.provideContent
 import androidx.glance.background
 import androidx.glance.layout.Alignment
+import androidx.glance.layout.Box
 import androidx.glance.layout.Column
 import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
@@ -73,15 +73,22 @@ class HabitsWidget : GlanceAppWidget() {
     )
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
+        val app = context.applicationContext as RegimenApplication
+        val themeSettings = app.container.themePreferences.settings.value
         val snapshot = withContext(Dispatchers.IO) {
             loadSnapshot(context)
         }
 
         provideContent {
-            RegimenGlanceTheme.Apply {
+            RegimenGlanceTheme.Apply(themeSettings) {
                 val size = LocalSize.current
                 val showSingleCard = size.height < 120.dp
-                HabitsWidgetContent(snapshot = snapshot, showSingleCard = showSingleCard)
+                val isCompactWidth = size.width < 160.dp
+                HabitsWidgetContent(
+                    snapshot = snapshot,
+                    showSingleCard = showSingleCard,
+                    isCompactWidth = isCompactWidth
+                )
             }
         }
     }
@@ -129,68 +136,48 @@ class HabitsWidget : GlanceAppWidget() {
     @Composable
     private fun HabitsWidgetContent(
         snapshot: HabitsWidgetSnapshot,
-        showSingleCard: Boolean
+        showSingleCard: Boolean,
+        isCompactWidth: Boolean
     ) {
-        Column(
-            modifier = GlanceModifier
-                .fillMaxSize()
-                .background(GlanceTheme.colors.background)
-                .cornerRadius(16.dp)
-                .padding(10.dp)
-        ) {
-            if (snapshot.totalActiveCount == 0) {
-                Column(
-                    modifier = GlanceModifier
-                        .fillMaxSize()
-                        .clickable(actionStartActivity<MainActivity>()),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = "No active habits",
-                        style = TextStyle(
-                            color = GlanceTheme.colors.onSurfaceVariant,
-                            fontSize = 13.sp
-                        )
-                    )
-                }
-            } else if (snapshot.habits.isEmpty() || (showSingleCard && snapshot.habits.none { !it.completed })) {
-                Column(
-                    modifier = GlanceModifier
-                        .fillMaxSize()
-                        .clickable(actionStartActivity<MainActivity>()),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = "All caught up",
-                        style = TextStyle(
-                            color = GlanceTheme.colors.primary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    )
-                    Text(
-                        text = if (snapshot.habits.isEmpty()) {
-                            "All habits skipped today"
-                        } else {
-                            "${snapshot.completedCount}/${snapshot.habits.size} done today"
-                        },
-                        style = TextStyle(
-                            color = GlanceTheme.colors.onSurfaceVariant,
-                            fontSize = 11.sp
-                        )
-                    )
-                }
-            } else if (showSingleCard) {
-                val pendingHabits = snapshot.habits.filter { !it.completed }
-                val nextHabit = pendingHabits.first()
-                HabitRow(
-                    habit = nextHabit,
-                    moreCount = (pendingHabits.size - 1).coerceAtLeast(0),
-                    modifier = GlanceModifier.fillMaxSize()
+        if (snapshot.totalActiveCount == 0) {
+            Box(
+                modifier = GlanceModifier
+                    .regimenWidgetSurface()
+                    .padding(14.dp)
+            ) {
+                WidgetEmptyState(title = "No active habits")
+            }
+        } else if (snapshot.habits.isEmpty() || (showSingleCard && snapshot.habits.none { !it.completed })) {
+            Box(
+                modifier = GlanceModifier
+                    .regimenWidgetSurface()
+                    .padding(14.dp)
+            ) {
+                WidgetEmptyState(
+                    title = "All caught up",
+                    subtitle = if (snapshot.habits.isEmpty()) {
+                        "All habits skipped today"
+                    } else {
+                        "${snapshot.completedCount}/${snapshot.habits.size} done today"
+                    }
                 )
-            } else {
+            }
+        } else if (showSingleCard) {
+            val pendingHabits = snapshot.habits.filter { !it.completed }
+            val nextHabit = pendingHabits.first()
+            HabitRow(
+                habit = nextHabit,
+                moreCount = (pendingHabits.size - 1).coerceAtLeast(0),
+                isSingleCard = true,
+                isCompactWidth = isCompactWidth,
+                modifier = GlanceModifier.regimenWidgetSurface()
+            )
+        } else {
+            Column(
+                modifier = GlanceModifier
+                    .regimenWidgetSurface()
+                    .padding(12.dp)
+            ) {
                 Row(
                     modifier = GlanceModifier
                         .fillMaxWidth()
@@ -200,8 +187,8 @@ class HabitsWidget : GlanceAppWidget() {
                     Text(
                         text = "Habits",
                         style = TextStyle(
-                            color = GlanceTheme.colors.onBackground,
-                            fontSize = 14.sp,
+                            color = GlanceTheme.colors.onPrimaryContainer,
+                            fontSize = 15.sp,
                             fontWeight = FontWeight.Bold
                         ),
                         modifier = GlanceModifier.defaultWeight()
@@ -209,21 +196,27 @@ class HabitsWidget : GlanceAppWidget() {
                     Text(
                         text = "${snapshot.completedCount}/${snapshot.habits.size}",
                         style = TextStyle(
-                            color = GlanceTheme.colors.primary,
-                            fontSize = 12.sp,
+                            color = GlanceTheme.colors.onPrimaryContainer,
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.Medium
                         )
                     )
                 }
-                Spacer(GlanceModifier.height(4.dp))
+                Spacer(GlanceModifier.height(6.dp))
                 LazyColumn(modifier = GlanceModifier.fillMaxSize()) {
                     items(snapshot.habits, itemId = { it.habitId }) { habit ->
-                        HabitRow(
-                            habit = habit,
+                        Box(
                             modifier = GlanceModifier
                                 .fillMaxWidth()
-                                .padding(vertical = 2.dp)
-                        )
+                                .padding(vertical = 3.dp)
+                        ) {
+                            HabitRow(
+                                habit = habit,
+                                isSingleCard = false,
+                                isCompactWidth = isCompactWidth,
+                                modifier = GlanceModifier.fillMaxWidth()
+                            )
+                        }
                     }
                 }
             }
@@ -234,13 +227,25 @@ class HabitsWidget : GlanceAppWidget() {
     private fun HabitRow(
         habit: WidgetHabitRow,
         moreCount: Int = 0,
+        isSingleCard: Boolean,
+        isCompactWidth: Boolean,
         modifier: GlanceModifier
     ) {
+        val rowModifier = if (isSingleCard) {
+            modifier.padding(
+                start = if (isCompactWidth) 10.dp else 18.dp,
+                end = if (isCompactWidth) 10.dp else 12.dp,
+                top = 12.dp,
+                bottom = 12.dp
+            )
+        } else {
+            modifier
+                .background(GlanceTheme.colors.widgetBackground)
+                .cornerRadius(16.dp)
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+        }
         Row(
-            modifier = modifier
-                .background(GlanceTheme.colors.surfaceVariant)
-                .cornerRadius(12.dp)
-                .padding(horizontal = 10.dp, vertical = 6.dp),
+            modifier = rowModifier,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(
@@ -248,19 +253,27 @@ class HabitsWidget : GlanceAppWidget() {
                     .defaultWeight()
                     .clickable(actionStartActivity<MainActivity>())
             ) {
+                val titleColor = when {
+                    isSingleCard -> GlanceTheme.colors.onPrimaryContainer
+                    habit.completed -> GlanceTheme.colors.primary
+                    else -> GlanceTheme.colors.onSurface
+                }
                 Text(
                     text = habit.name,
                     maxLines = 1,
                     style = TextStyle(
-                        color = if (habit.completed) {
-                            GlanceTheme.colors.primary
-                        } else {
-                            GlanceTheme.colors.onSurface
+                        color = titleColor,
+                        fontSize = when {
+                            isSingleCard && isCompactWidth -> 13.sp
+                            isSingleCard -> 15.sp
+                            else -> 14.sp
                         },
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium
+                        fontWeight = if (isSingleCard) FontWeight.Bold else FontWeight.Medium
                     )
                 )
+                if (isSingleCard) {
+                    Spacer(GlanceModifier.height(2.dp))
+                }
                 val statusPart = when (habit.type) {
                     HabitType.YES_NO -> if (habit.completed) "Done" else "Pending"
                     HabitType.NUMERIC -> {
@@ -274,34 +287,44 @@ class HabitsWidget : GlanceAppWidget() {
                 val detail = if (moreCount > 0) "$baseDetail • +$moreCount more" else baseDetail
                 Text(
                     text = detail,
-                    maxLines = 1,
+                    maxLines = if (isSingleCard) 2 else 1,
                     style = TextStyle(
                         color = GlanceTheme.colors.onSurfaceVariant,
-                        fontSize = 11.sp
+                        fontSize = when {
+                            isSingleCard && isCompactWidth -> 11.sp
+                            isSingleCard -> 12.sp
+                            else -> 11.sp
+                        },
+                        fontWeight = if (isSingleCard) FontWeight.Medium else FontWeight.Normal
                     )
                 )
             }
 
-            Spacer(GlanceModifier.width(6.dp))
+            Spacer(GlanceModifier.width(if (isSingleCard && !isCompactWidth) 10.dp else 6.dp))
 
+            val compactButton = !isSingleCard || isCompactWidth
             when (habit.type) {
                 HabitType.YES_NO -> {
-                    Button(
+                    WidgetActionButton(
                         text = if (habit.completed) "Undo" else "Done",
                         onClick = actionRunCallback<ToggleHabitWidgetAction>(
                             actionParametersOf(PARAM_HABIT_ID to habit.habitId)
-                        )
+                        ),
+                        isSecondary = habit.completed,
+                        compact = compactButton
                     )
                 }
                 HabitType.NUMERIC -> {
-                    Button(
+                    WidgetActionButton(
                         text = "+1",
                         onClick = actionRunCallback<IncrementHabitWidgetAction>(
                             actionParametersOf(
                                 PARAM_HABIT_ID to habit.habitId,
                                 PARAM_CURRENT_VALUE to habit.currentValue
                             )
-                        )
+                        ),
+                        isCircular = true,
+                        compact = compactButton
                     )
                 }
             }

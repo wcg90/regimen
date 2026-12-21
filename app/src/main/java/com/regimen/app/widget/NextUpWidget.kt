@@ -5,7 +5,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.glance.Button
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
@@ -23,6 +22,7 @@ import androidx.glance.appwidget.lazy.items
 import androidx.glance.appwidget.provideContent
 import androidx.glance.background
 import androidx.glance.layout.Alignment
+import androidx.glance.layout.Box
 import androidx.glance.layout.Column
 import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
@@ -57,17 +57,21 @@ class NextUpWidget : GlanceAppWidget() {
     )
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
+        val app = context.applicationContext as RegimenApplication
+        val themeSettings = app.container.themePreferences.settings.value
         val queue = withContext(Dispatchers.IO) {
             loadQueue(context)
         }
 
         provideContent {
-            RegimenGlanceTheme.Apply {
+            RegimenGlanceTheme.Apply(themeSettings) {
                 val size = LocalSize.current
                 val showSingleCard = size.height < 120.dp
+                val isCompactWidth = size.width < 160.dp
                 NextUpContent(
                     queue = queue,
-                    showSingleCard = showSingleCard
+                    showSingleCard = showSingleCard,
+                    isCompactWidth = isCompactWidth
                 )
             }
         }
@@ -111,54 +115,48 @@ class NextUpWidget : GlanceAppWidget() {
     @Composable
     private fun NextUpContent(
         queue: List<NextUpItem>,
-        showSingleCard: Boolean
+        showSingleCard: Boolean,
+        isCompactWidth: Boolean
     ) {
-        Column(
-            modifier = GlanceModifier
-                .fillMaxSize()
-                .background(GlanceTheme.colors.background)
-                .cornerRadius(16.dp)
-                .padding(10.dp)
-        ) {
-            if (queue.isEmpty()) {
-                Column(
-                    modifier = GlanceModifier
-                        .fillMaxSize()
-                        .clickable(actionStartActivity<MainActivity>()),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = "All caught up",
-                        style = TextStyle(
-                            color = GlanceTheme.colors.primary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    )
-                    Text(
-                        text = "No meds or habits due",
-                        style = TextStyle(
-                            color = GlanceTheme.colors.onSurfaceVariant,
-                            fontSize = 11.sp
-                        )
-                    )
-                }
-            } else if (showSingleCard) {
-                NextUpRow(
-                    item = queue.first(),
-                    moreCount = (queue.size - 1).coerceAtLeast(0),
-                    modifier = GlanceModifier.fillMaxSize()
+        if (queue.isEmpty()) {
+            Box(
+                modifier = GlanceModifier
+                    .regimenWidgetSurface()
+                    .padding(14.dp)
+            ) {
+                WidgetEmptyState(
+                    title = "All caught up",
+                    subtitle = "No meds or habits due"
                 )
-            } else {
+            }
+        } else if (showSingleCard) {
+            NextUpRow(
+                item = queue.first(),
+                moreCount = (queue.size - 1).coerceAtLeast(0),
+                isSingleCard = true,
+                isCompactWidth = isCompactWidth,
+                modifier = GlanceModifier.regimenWidgetSurface()
+            )
+        } else {
+            Column(
+                modifier = GlanceModifier
+                    .regimenWidgetSurface()
+                    .padding(12.dp)
+            ) {
                 LazyColumn(modifier = GlanceModifier.fillMaxSize()) {
                     items(queue, itemId = { it.stableId }) { item ->
-                        NextUpRow(
-                            item = item,
+                        Box(
                             modifier = GlanceModifier
                                 .fillMaxWidth()
-                                .padding(vertical = 2.dp)
-                        )
+                                .padding(vertical = 3.dp)
+                        ) {
+                            NextUpRow(
+                                item = item,
+                                isSingleCard = false,
+                                isCompactWidth = isCompactWidth,
+                                modifier = GlanceModifier.fillMaxWidth()
+                            )
+                        }
                     }
                 }
             }
@@ -169,13 +167,25 @@ class NextUpWidget : GlanceAppWidget() {
     private fun NextUpRow(
         item: NextUpItem,
         moreCount: Int = 0,
-        modifier: ModifierAlias = GlanceModifier
+        isSingleCard: Boolean,
+        isCompactWidth: Boolean,
+        modifier: GlanceModifier = GlanceModifier
     ) {
+        val rowModifier = if (isSingleCard) {
+            modifier.padding(
+                start = if (isCompactWidth) 10.dp else 18.dp,
+                end = if (isCompactWidth) 10.dp else 12.dp,
+                top = 12.dp,
+                bottom = 12.dp
+            )
+        } else {
+            modifier
+                .background(GlanceTheme.colors.widgetBackground)
+                .cornerRadius(16.dp)
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+        }
         Row(
-            modifier = modifier
-                .background(GlanceTheme.colors.surfaceVariant)
-                .cornerRadius(12.dp)
-                .padding(horizontal = 10.dp, vertical = 6.dp),
+            modifier = rowModifier,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(
@@ -191,11 +201,22 @@ class NextUpWidget : GlanceAppWidget() {
                     text = title,
                     maxLines = 1,
                     style = TextStyle(
-                        color = GlanceTheme.colors.onSurface,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium
+                        color = if (isSingleCard) {
+                            GlanceTheme.colors.onPrimaryContainer
+                        } else {
+                            GlanceTheme.colors.onSurface
+                        },
+                        fontSize = when {
+                            isSingleCard && isCompactWidth -> 13.sp
+                            isSingleCard -> 15.sp
+                            else -> 14.sp
+                        },
+                        fontWeight = if (isSingleCard) FontWeight.Bold else FontWeight.Medium
                     )
                 )
+                if (isSingleCard) {
+                    Spacer(GlanceModifier.height(2.dp))
+                }
                 val subtitle = buildString {
                     val base = when (item) {
                         is NextUpItem.MedGroup -> {
@@ -224,52 +245,62 @@ class NextUpWidget : GlanceAppWidget() {
                 }
                 Text(
                     text = subtitle,
-                    maxLines = 1,
+                    maxLines = if (isSingleCard) 2 else 1,
                     style = TextStyle(
                         color = if (item.isOverdue) {
                             GlanceTheme.colors.tertiary
                         } else {
                             GlanceTheme.colors.onSurfaceVariant
                         },
-                        fontSize = 11.sp
+                        fontSize = when {
+                            isSingleCard && isCompactWidth -> 11.sp
+                            isSingleCard -> 12.sp
+                            else -> 11.sp
+                        },
+                        fontWeight = if (isSingleCard) FontWeight.Medium else FontWeight.Normal
                     )
                 )
             }
 
-            Spacer(GlanceModifier.width(6.dp))
+            Spacer(GlanceModifier.width(if (isSingleCard && !isCompactWidth) 10.dp else 6.dp))
 
+            val compactButton = !isSingleCard || isCompactWidth
             when (item) {
                 is NextUpItem.MedGroup -> {
-                    Button(
+                    WidgetActionButton(
                         text = if (item.pendingCount > 1) "Take All" else "Take",
                         onClick = actionRunCallback<TakeAllBlockWidgetAction>(
                             actionParametersOf(
                                 MedsWidget.PARAM_TIME_BLOCK to item.timeBlock.name
                             )
-                        )
+                        ),
+                        compact = compactButton
                     )
                 }
                 is NextUpItem.HabitTask -> {
                     when (item.type) {
                         HabitType.YES_NO -> {
-                            Button(
+                            WidgetActionButton(
                                 text = "Done",
                                 onClick = actionRunCallback<ToggleHabitWidgetAction>(
                                     actionParametersOf(
                                         HabitsWidget.PARAM_HABIT_ID to item.habitId
                                     )
-                                )
+                                ),
+                                compact = compactButton
                             )
                         }
                         HabitType.NUMERIC -> {
-                            Button(
+                            WidgetActionButton(
                                 text = "+1",
                                 onClick = actionRunCallback<IncrementHabitWidgetAction>(
                                     actionParametersOf(
                                         HabitsWidget.PARAM_HABIT_ID to item.habitId,
                                         HabitsWidget.PARAM_CURRENT_VALUE to item.currentValue
                                     )
-                                )
+                                ),
+                                isCircular = true,
+                                compact = compactButton
                             )
                         }
                     }
@@ -278,8 +309,6 @@ class NextUpWidget : GlanceAppWidget() {
         }
     }
 }
-
-private typealias ModifierAlias = GlanceModifier
 
 class NextUpWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = NextUpWidget()
