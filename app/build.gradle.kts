@@ -14,7 +14,7 @@ android {
     buildToolsVersion = "36.0.0"
 
     defaultConfig {
-        applicationId = "com.regimen.app"
+        applicationId = "com.wcg90.regimen"
         minSdk = 26
         targetSdk = 35
         versionCode = 1
