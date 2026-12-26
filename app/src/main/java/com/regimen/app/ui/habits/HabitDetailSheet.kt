@@ -59,6 +59,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.regimen.app.alarms.ReminderSettings
 import com.regimen.app.data.entity.Habit
 import com.regimen.app.data.entity.HabitLog
 import com.regimen.app.data.model.HabitFrequencyType
@@ -79,6 +80,7 @@ import java.util.Locale
 fun HabitDetailSheet(
     item: HabitItemUi,
     initialDate: LocalDate = LocalDate.now(),
+    reminderSettings: ReminderSettings = ReminderSettings(),
     onDismiss: () -> Unit,
     onMarkDateDone: (Long) -> Unit,
     onSkipDate: (Long) -> Unit,
@@ -127,8 +129,12 @@ fun HabitDetailSheet(
                 }
                 val subtitle = buildString {
                     append(frequencyLabel)
-                    habit.reminderTimeMinutes?.let {
-                        append(" • ${MedFormatters.formatMinutesOfDay(it)}")
+                    val timeMinutes = habit.reminderTimeMinutes
+                    if (timeMinutes != null) {
+                        val block = reminderSettings.deriveTimeBlock(timeMinutes)
+                        append(" • ${block.displayName} (${MedFormatters.formatMinutesOfDay(timeMinutes)})")
+                    } else {
+                        append(" • Anytime")
                     }
                     if (habit.healthConnectMetric != HealthConnectMetric.NONE) {
                         append(" • Health Connect: ${habit.healthConnectMetric.displaySummary(habit.healthConnectSubtype)}")

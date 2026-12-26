@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.regimen.app.AppContainer
+import com.regimen.app.alarms.ReminderPreferences
 import com.regimen.app.data.RegimenRepository
 import com.regimen.app.data.entity.Habit
 import com.regimen.app.data.model.HealthConnectMetric
@@ -35,6 +36,7 @@ class HabitsViewModel(
     private val appContext: Context,
     private val repository: RegimenRepository,
     private val healthConnectSyncManager: HealthConnectHabitSyncManager,
+    private val reminderPreferences: ReminderPreferences,
     private val healthConnectBackgroundSyncScheduler: HealthConnectBackgroundSyncScheduler? = null
 ) : ViewModel() {
 
@@ -81,8 +83,9 @@ class HabitsViewModel(
             repository.observeAllHabits(),
             repository.observeHabitLogsFrom(lookbackStartEpochDay),
             hcFlagsFlow,
-            selectedDateState
-        ) { allHabits, logs, hcFlags, selectedOverride ->
+            selectedDateState,
+            reminderPreferences.settingsFlow
+        ) { allHabits, logs, hcFlags, selectedOverride, reminderSettings ->
             val activeDate = when {
                 selectedOverride == null -> today
                 selectedOverride.isAfter(today) -> today
@@ -139,11 +142,14 @@ class HabitsViewModel(
                         .thenBy { it.habit.id }
                 )
 
+            val timeBlockGroups = HabitTimeBlockGrouper.group(activeItems, reminderSettings)
+
             HabitsUiState(
                 dateLabel = dateLabel,
                 selectedDate = activeDate,
                 todayDate = today,
                 activeHabits = activeItems,
+                timeBlockGroups = timeBlockGroups,
                 archivedHabits = archived,
                 allRecentLogs = logs,
                 completedTodayCount = activeItems.count { it.isCompletedToday },
@@ -395,6 +401,7 @@ class HabitsViewModel(
                         appContext = appContext.applicationContext,
                         repository = container.repository,
                         healthConnectSyncManager = container.healthConnectSyncManager,
+                        reminderPreferences = container.reminderPreferences,
                         healthConnectBackgroundSyncScheduler = container.healthConnectBackgroundSyncScheduler
                     ) as T
                 }

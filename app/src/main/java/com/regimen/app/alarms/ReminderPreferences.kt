@@ -30,8 +30,14 @@ data class ReminderSettings(
         TimeBlock.BEDTIME -> bedtimeTimeMinutes
     }
 
+    fun matchingPresetBlock(timeMinutes: Int): TimeBlock? {
+        val safe = timeMinutes.coerceIn(0, 1439)
+        return TimeBlock.entries.firstOrNull { defaultMinutesFor(it) == safe }
+    }
+
     fun deriveTimeBlock(timeMinutes: Int): TimeBlock {
         val safe = timeMinutes.coerceIn(0, 1439)
+        matchingPresetBlock(safe)?.let { return it }
         return when {
             safe < 12 * 60 -> TimeBlock.MORNING
             safe < 17 * 60 -> TimeBlock.AFTERNOON

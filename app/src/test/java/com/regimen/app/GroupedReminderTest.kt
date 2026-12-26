@@ -167,6 +167,16 @@ class GroupedReminderTest {
         assertEquals(TimeBlock.EVENING, defaults.deriveTimeBlock(1080))
         assertEquals(TimeBlock.BEDTIME, defaults.deriveTimeBlock(1320))
 
+        assertEquals(TimeBlock.MORNING, defaults.matchingPresetBlock(510))
+        assertEquals(TimeBlock.AFTERNOON, defaults.matchingPresetBlock(780))
+        assertEquals(TimeBlock.EVENING, defaults.matchingPresetBlock(1080))
+        assertEquals(TimeBlock.BEDTIME, defaults.matchingPresetBlock(1320))
+        assertEquals(null, defaults.matchingPresetBlock(7 * 60 + 15))
+
+        val customBedtime = ReminderSettings(bedtimeTimeMinutes = 20 * 60 + 30)
+        assertEquals(TimeBlock.BEDTIME, customBedtime.matchingPresetBlock(20 * 60 + 30))
+        assertEquals(TimeBlock.BEDTIME, customBedtime.deriveTimeBlock(20 * 60 + 30))
+
         val day = LocalDate.of(2026, 12, 13).toEpochDay()
         val morningSlotId = AlarmConstants.slotNotificationId(day, TimeBlock.MORNING, 510)
         val morningSlotId2 = AlarmConstants.slotNotificationId(day, TimeBlock.MORNING, 510)

@@ -361,6 +361,11 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        Text(
+                            text = "Shared preset times for medications and habits",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             TimeBlock.entries.forEach { block ->
                                 val blockMinutes = state.reminderSettings.defaultMinutesFor(block)

@@ -57,7 +57,7 @@ fun KeepStyleTimeSelector(
         ) {
             if (allowAnytime && onSelectAnytime != null) {
                 DropdownMenuItem(
-                    text = { Text("Anytime (No time)") },
+                    text = { Text("Anytime (No reminder)") },
                     onClick = {
                         expanded = false
                         onSelectAnytime()

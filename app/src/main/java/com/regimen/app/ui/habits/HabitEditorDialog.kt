@@ -48,6 +48,7 @@ import com.regimen.app.data.model.HabitFrequencyType
 import com.regimen.app.data.model.HabitType
 import com.regimen.app.data.model.HealthConnectMetric
 import com.regimen.app.data.model.NutritionSubtype
+import com.regimen.app.data.model.TimeBlock
 import com.regimen.app.data.model.WorkoutSubtype
 import com.regimen.app.ui.meds.KeepStyleTimeSelector
 import com.regimen.app.ui.meds.MedFormatters
@@ -376,15 +377,20 @@ fun HabitEditorDialog(
 
                 HorizontalDivider()
 
+                val selectedPresetBlock = reminderTimeMinutes?.let { reminderSettings.matchingPresetBlock(it) }
+                val isCustomReminderTime = reminderTimeMinutes != null && selectedPresetBlock == null
+                val selectedReminderLabel = reminderTimeMinutes?.let { mins ->
+                    val block = reminderSettings.deriveTimeBlock(mins)
+                    "${block.displayName} • ${MedFormatters.formatMinutesOfDay(mins)}"
+                } ?: "Anytime (No reminder)"
+
                 Text(
-                    text = "Target time (for Next Up sorting & widget)",
+                    text = "Reminder time",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 KeepStyleTimeSelector(
-                    selectedLabel = reminderTimeMinutes?.let {
-                        MedFormatters.formatMinutesOfDay(it)
-                    } ?: "Anytime (No time)",
+                    selectedLabel = selectedReminderLabel,
                     reminderSettings = reminderSettings,
                     allowAnytime = true,
                     onSelectAnytime = { reminderTimeMinutes = null },
@@ -392,6 +398,36 @@ fun HabitEditorDialog(
                     onPickCustomTime = { showTimePicker = true },
                     modifier = Modifier.fillMaxWidth()
                 )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    FilterChip(
+                        selected = reminderTimeMinutes == null,
+                        onClick = { reminderTimeMinutes = null },
+                        label = { Text("Anytime") }
+                    )
+                    TimeBlock.entries.forEach { block ->
+                        FilterChip(
+                            selected = selectedPresetBlock == block,
+                            onClick = { reminderTimeMinutes = reminderSettings.defaultMinutesFor(block) },
+                            label = { Text(block.displayName) }
+                        )
+                    }
+                    FilterChip(
+                        selected = isCustomReminderTime,
+                        onClick = { showTimePicker = true },
+                        label = {
+                            Text(
+                                if (isCustomReminderTime) {
+                                    "Custom • ${MedFormatters.formatMinutesOfDay(reminderTimeMinutes!!)}"
+                                } else {
+                                    "Custom…"
+                                }
+                            )
+                        }
+                    )
+                }
             }
         },
         confirmButton = {
@@ -459,7 +495,7 @@ fun HabitEditorDialog(
         )
         AlertDialog(
             onDismissRequest = { showTimePicker = false },
-            title = { Text("Habit Target Time") },
+            title = { Text("Habit Reminder Time") },
             text = { TimePicker(state = pickerState) },
             confirmButton = {
                 TextButton(

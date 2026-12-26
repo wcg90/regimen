@@ -18,18 +18,25 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Unarchive
+import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.material.icons.rounded.WbTwilight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -56,6 +63,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -75,6 +83,7 @@ import com.regimen.app.data.model.HabitComparisonMode
 import com.regimen.app.data.model.HabitFrequencyType
 import com.regimen.app.data.model.HabitType
 import com.regimen.app.data.model.HealthConnectMetric
+import com.regimen.app.data.model.TimeBlock
 import com.regimen.app.healthconnect.HabitSyncIssueKind
 import com.regimen.app.ui.meds.MedFormatters
 import kotlinx.coroutines.launch
@@ -102,6 +111,9 @@ fun HabitsScreen(
     var numericInputTarget by remember { mutableStateOf<HabitItemUi?>(null) }
     var showArchivedDialog by remember { mutableStateOf(false) }
     var showDateCalendarSheet by remember { mutableStateOf(false) }
+    val blockExpandOverrides = remember(state.selectedDate) {
+        mutableStateMapOf<Pair<String, Boolean>, Boolean>()
+    }
 
     LaunchedEffect(Unit) {
         viewModel.syncOnTabOpened()
@@ -225,42 +237,66 @@ fun HabitsScreen(
                     )
                 }
             } else {
-                items(
-                    items = state.activeHabits,
-                    key = { it.habit.id }
-                ) { item ->
-                    HabitCard(
-                        item = item,
-                        onOpenDetail = { detailHabitId = item.habit.id },
-                        onToggleYesNo = { viewModel.toggleYesNo(item.habit.id) },
-                        onIncrement = { delta -> viewModel.adjustNumeric(item, delta) },
-                        onOpenNumericInput = { numericInputTarget = item },
-                        onSkipToday = {
-                            val prevCompleted = item.isCompletedToday
-                            val prevValue = item.todayValue
-                            val isNumeric = item.habit.type == HabitType.NUMERIC
-                            val targetEpochDay = state.selectedDate.toEpochDay()
-                            viewModel.skipHabitToday(item.habit.id)
-                            scope.launch {
-                                snackbarHostState.currentSnackbarData?.dismiss()
-                                val result = snackbarHostState.showSnackbar(
-                                    message = "Skipped ${item.habit.name}",
-                                    actionLabel = "Undo",
-                                    duration = SnackbarDuration.Short
-                                )
-                                if (result == SnackbarResult.ActionPerformed) {
-                                    viewModel.restoreHabitAfterSkipUndo(
-                                        habitId = item.habit.id,
-                                        dateEpochDay = targetEpochDay,
-                                        previousCompleted = prevCompleted,
-                                        previousValue = prevValue,
-                                        isNumeric = isNumeric
-                                    )
-                                }
+                state.timeBlockGroups.forEach { group ->
+                    val isAllResolved = group.isAllResolved
+                    val isExpanded = blockExpandOverrides[group.stableKey to isAllResolved] ?: !isAllResolved
+
+                    item(key = "habit_header_${group.stableKey}") {
+                        HabitTimeBlockHeader(
+                            group = group,
+                            isExpanded = isExpanded,
+                            onToggleExpand = {
+                                blockExpandOverrides[group.stableKey to isAllResolved] = !isExpanded
                             }
-                        },
-                        onUnskipToday = { viewModel.unskipHabitToday(item.habit.id) }
-                    )
+                        )
+                    }
+
+                    if (isExpanded) {
+                        items(
+                            items = group.habits,
+                            key = { it.habit.id }
+                        ) { item ->
+                            HabitCard(
+                                item = item,
+                                onOpenDetail = { detailHabitId = item.habit.id },
+                                onToggleYesNo = {
+                                    blockExpandOverrides.remove(group.stableKey to true)
+                                    viewModel.toggleYesNo(item.habit.id)
+                                },
+                                onIncrement = { delta ->
+                                    blockExpandOverrides.remove(group.stableKey to true)
+                                    viewModel.adjustNumeric(item, delta)
+                                },
+                                onOpenNumericInput = { numericInputTarget = item },
+                                onSkipToday = {
+                                    val prevCompleted = item.isCompletedToday
+                                    val prevValue = item.todayValue
+                                    val isNumeric = item.habit.type == HabitType.NUMERIC
+                                    val targetEpochDay = state.selectedDate.toEpochDay()
+                                    blockExpandOverrides.remove(group.stableKey to true)
+                                    viewModel.skipHabitToday(item.habit.id)
+                                    scope.launch {
+                                        snackbarHostState.currentSnackbarData?.dismiss()
+                                        val result = snackbarHostState.showSnackbar(
+                                            message = "Skipped ${item.habit.name}",
+                                            actionLabel = "Undo",
+                                            duration = SnackbarDuration.Short
+                                        )
+                                        if (result == SnackbarResult.ActionPerformed) {
+                                            viewModel.restoreHabitAfterSkipUndo(
+                                                habitId = item.habit.id,
+                                                dateEpochDay = targetEpochDay,
+                                                previousCompleted = prevCompleted,
+                                                previousValue = prevValue,
+                                                isNumeric = isNumeric
+                                            )
+                                        }
+                                    }
+                                },
+                                onUnskipToday = { viewModel.unskipHabitToday(item.habit.id) }
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -294,6 +330,7 @@ fun HabitsScreen(
         HabitDetailSheet(
             item = item,
             initialDate = state.selectedDate,
+            reminderSettings = reminderSettings,
             onDismiss = { detailHabitId = null },
             onMarkDateDone = { epochDay ->
                 viewModel.markHabitCompletedOnDate(item.habit.id, epochDay)
@@ -329,6 +366,10 @@ fun HabitsScreen(
             item = target,
             onDismiss = { numericInputTarget = null },
             onConfirm = { value ->
+                val targetGroupKey = target.habit.reminderTimeMinutes
+                    ?.let { reminderSettings.deriveTimeBlock(it).name }
+                    ?: "ANYTIME"
+                blockExpandOverrides.remove(targetGroupKey to true)
                 viewModel.setNumericValue(target.habit.id, value)
                 numericInputTarget = null
             }
@@ -555,6 +596,89 @@ private fun EmptyHabitsCard(onAddHabit: () -> Unit) {
                 Spacer(Modifier.width(6.dp))
                 Text("Add First Habit")
             }
+        }
+    }
+}
+
+@Composable
+private fun HabitTimeBlockHeader(
+    group: HabitTimeBlockGroup,
+    isExpanded: Boolean,
+    onToggleExpand: () -> Unit
+) {
+    val icon = when (group.timeBlock) {
+        TimeBlock.MORNING -> Icons.Rounded.WbSunny
+        TimeBlock.AFTERNOON -> Icons.Rounded.WbTwilight
+        TimeBlock.EVENING -> Icons.Rounded.NightsStay
+        TimeBlock.BEDTIME -> Icons.Rounded.Bedtime
+        null -> Icons.Rounded.Schedule
+    }
+    val isAllResolved = group.isAllResolved
+    val subtitle = buildString {
+        append("${group.completedCount}/${group.habits.size} done")
+        if (group.skippedCount > 0) {
+            append(" • ${group.skippedCount} skipped")
+        } else if (isAllResolved) {
+            append(" • Done")
+        }
+    }
+
+    OutlinedCard(
+        onClick = onToggleExpand,
+        colors = CardDefaults.outlinedCardColors(
+            containerColor = if (isAllResolved) {
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerLow
+            }
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Column {
+                    Text(
+                        text = group.displayName,
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Icon(
+                imageVector = if (isExpanded) {
+                    Icons.Rounded.ExpandLess
+                } else {
+                    Icons.Rounded.ExpandMore
+                },
+                contentDescription = if (isExpanded) {
+                    "Collapse ${group.displayName}"
+                } else {
+                    "Expand ${group.displayName}"
+                },
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
