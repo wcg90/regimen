@@ -8,7 +8,11 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hierarchy
@@ -35,6 +39,8 @@ fun RegimenApp(
     medsViewModel: MedsViewModel,
     habitsViewModel: HabitsViewModel,
     reportsViewModel: ReportsViewModel,
+    launchRequest: AppLaunchRequest? = null,
+    onConsumeLaunchRequest: () -> Unit = {},
     hasNotificationPermission: Boolean,
     onRequestNotificationPermission: () -> Unit,
     onRequestExactAlarmPermission: () -> Unit,
@@ -44,9 +50,28 @@ fun RegimenApp(
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
     val isSettingsRoute = currentDestination?.route == SETTINGS_ROUTE
+    var pendingNumericHabitId by remember { mutableStateOf<Long?>(null) }
     val reminderSettings by container.reminderPreferences.settingsFlow.collectAsStateWithLifecycle(
         initialValue = ReminderSettings()
     )
+
+    LaunchedEffect(launchRequest) {
+        val request = launchRequest ?: return@LaunchedEffect
+        val targetRoute = request.destinationRoute
+        if (targetRoute != null && RegimenDestination.entries.any { it.route == targetRoute }) {
+            navController.navigate(targetRoute) {
+                popUpTo(navController.graph.findStartDestination().id) {
+                    saveState = true
+                }
+                launchSingleTop = true
+                restoreState = true
+            }
+        }
+        if (request.openNumericHabitId != null) {
+            pendingNumericHabitId = request.openNumericHabitId
+        }
+        onConsumeLaunchRequest()
+    }
 
     val openSettings = {
         navController.navigate(SETTINGS_ROUTE) {
@@ -108,6 +133,8 @@ fun RegimenApp(
                 HabitsScreen(
                     viewModel = habitsViewModel,
                     reminderSettings = reminderSettings,
+                    pendingNumericHabitId = pendingNumericHabitId,
+                    onConsumePendingNumericHabit = { pendingNumericHabitId = null },
                     onRequestHealthConnectPermissions = onRequestHealthConnectPermissions,
                     onOpenSettings = openSettings
                 )

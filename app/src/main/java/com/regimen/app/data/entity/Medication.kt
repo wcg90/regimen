@@ -13,7 +13,8 @@ data class Medication(
     val isPrn: Boolean = false,
     val pillCount: Double = 0.0,
     val refillThreshold: Double = 7.0,
-    val isActive: Boolean = true
+    val isActive: Boolean = true,
+    val createdAt: Long = System.currentTimeMillis()
 ) {
     fun formattedDosage(): String = listOf(currentDosage.trim(), unit.trim())
         .filter { it.isNotEmpty() }

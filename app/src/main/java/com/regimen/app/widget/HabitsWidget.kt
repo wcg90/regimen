@@ -8,10 +8,10 @@ import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
+import androidx.glance.LocalContext
 import androidx.glance.LocalSize
 import androidx.glance.action.ActionParameters
 import androidx.glance.action.actionParametersOf
-import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
@@ -40,6 +40,7 @@ import com.regimen.app.MainActivity
 import com.regimen.app.RegimenApplication
 import com.regimen.app.data.model.HabitType
 import com.regimen.app.ui.meds.MedFormatters
+import com.regimen.app.ui.navigation.RegimenDestination
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
@@ -139,13 +140,17 @@ class HabitsWidget : GlanceAppWidget() {
         showSingleCard: Boolean,
         isCompactWidth: Boolean
     ) {
+        val openHabitsAction = openTabAction(LocalContext.current, RegimenDestination.HABITS.route)
         if (snapshot.totalActiveCount == 0) {
             Box(
                 modifier = GlanceModifier
                     .regimenWidgetSurface()
                     .padding(14.dp)
             ) {
-                WidgetEmptyState(title = "No active habits")
+                WidgetEmptyState(
+                    title = "No active habits",
+                    onClick = openHabitsAction
+                )
             }
         } else if (snapshot.habits.isEmpty() || (showSingleCard && snapshot.habits.none { !it.completed })) {
             Box(
@@ -159,7 +164,8 @@ class HabitsWidget : GlanceAppWidget() {
                         "All habits skipped today"
                     } else {
                         "${snapshot.completedCount}/${snapshot.habits.size} done today"
-                    }
+                    },
+                    onClick = openHabitsAction
                 )
             }
         } else if (showSingleCard) {
@@ -181,7 +187,7 @@ class HabitsWidget : GlanceAppWidget() {
                 Row(
                     modifier = GlanceModifier
                         .fillMaxWidth()
-                        .clickable(actionStartActivity<MainActivity>()),
+                        .clickable(openHabitsAction),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
@@ -244,6 +250,7 @@ class HabitsWidget : GlanceAppWidget() {
                 .cornerRadius(16.dp)
                 .padding(horizontal = 12.dp, vertical = 8.dp)
         }
+        val openHabitsAction = openTabAction(LocalContext.current, RegimenDestination.HABITS.route)
         Row(
             modifier = rowModifier,
             verticalAlignment = Alignment.CenterVertically
@@ -251,7 +258,7 @@ class HabitsWidget : GlanceAppWidget() {
             Column(
                 modifier = GlanceModifier
                     .defaultWeight()
-                    .clickable(actionStartActivity<MainActivity>())
+                    .clickable(openHabitsAction)
             ) {
                 val titleColor = when {
                     isSingleCard -> GlanceTheme.colors.onPrimaryContainer

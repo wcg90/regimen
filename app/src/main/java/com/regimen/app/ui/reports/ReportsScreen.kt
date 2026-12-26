@@ -401,8 +401,13 @@ private fun HabitBreakdownCard(report: ComplianceReport) {
                                 }
                             }
                         }
+                        val summaryText = if (habit.skippedCount > 0) {
+                            "${habit.completedCount}/${habit.targetCount} completed (${habit.completionPercent}%) • ${habit.skippedCount} skipped"
+                        } else {
+                            "${habit.completedCount}/${habit.targetCount} completed (${habit.completionPercent}%)"
+                        }
                         Text(
-                            text = "${habit.completedCount}/${habit.targetCount} completed (${habit.completionPercent}%)",
+                            text = summaryText,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

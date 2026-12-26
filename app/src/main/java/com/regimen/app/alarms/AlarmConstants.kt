@@ -4,6 +4,8 @@ import com.regimen.app.data.model.TimeBlock
 
 object AlarmConstants {
     const val CHANNEL_ID_MED_REMINDERS = "regimen_med_reminders"
+    const val CHANNEL_ID_HABIT_REMINDERS = "regimen_habit_reminders"
+    const val CHANNEL_ID_REFILL_ALERTS = "regimen_refill_alerts"
     const val MAX_NAG_COUNT = 4
     const val MAX_SNOOZE_COUNT = 3
     const val SNOOZE_MINUTES = 15
@@ -15,6 +17,13 @@ object AlarmConstants {
     const val ACTION_NOTIFICATION_SNOOZE = "com.regimen.app.alarms.ACTION_NOTIFICATION_SNOOZE"
     const val ACTION_NOTIFICATION_SKIP_BLOCK = "com.regimen.app.alarms.ACTION_NOTIFICATION_SKIP_BLOCK"
 
+    const val ACTION_HABIT_ALARM = "com.regimen.app.alarms.ACTION_HABIT_ALARM"
+    const val ACTION_HABIT_SNOOZE_ALARM = "com.regimen.app.alarms.ACTION_HABIT_SNOOZE_ALARM"
+    const val ACTION_HABIT_NOTIFICATION_DONE = "com.regimen.app.alarms.ACTION_HABIT_NOTIFICATION_DONE"
+    const val ACTION_HABIT_NOTIFICATION_SNOOZE = "com.regimen.app.alarms.ACTION_HABIT_NOTIFICATION_SNOOZE"
+    const val ACTION_HABIT_NOTIFICATION_SKIP = "com.regimen.app.alarms.ACTION_HABIT_NOTIFICATION_SKIP"
+    const val ACTION_MIDNIGHT_ROLLOVER = "com.regimen.app.alarms.ACTION_MIDNIGHT_ROLLOVER"
+
     const val EXTRA_SCHEDULE_ID = "extra_schedule_id"
     const val EXTRA_MED_ID = "extra_med_id"
     const val EXTRA_SCHEDULED_FOR = "extra_scheduled_for"
@@ -24,6 +33,12 @@ object AlarmConstants {
     const val EXTRA_TIME_MINUTES = "extra_time_minutes"
     const val EXTRA_SNOOZE_MINUTES = "extra_snooze_minutes"
     const val EXTRA_SNOOZE_COUNT = "extra_snooze_count"
+    const val EXTRA_HABIT_ID = "extra_habit_id"
+    const val EXTRA_NAV_DESTINATION = "extra_nav_destination"
+    const val EXTRA_OPEN_NUMERIC_HABIT_ID = "extra_open_numeric_habit_id"
+
+    const val REFILL_ALERT_NOTIFICATION_ID = 60_000_001
+    const val MIDNIGHT_ROLLOVER_REQUEST_CODE = 60_000_010
 
     private const val STRIDE = 100
 
@@ -77,4 +92,18 @@ object AlarmConstants {
         val safeMinutes = timeMinutes.coerceIn(0, 1439)
         return 10_000_000 + ((timeBlock.ordinal * 1440 + safeMinutes) * 10) + 9
     }
+
+    fun habitPrimaryRequestCode(habitId: Long): Int = 30_000_000 + (habitId.toInt() * 10)
+
+    fun habitSnoozeRequestCode(habitId: Long): Int = 30_000_000 + (habitId.toInt() * 10) + 1
+
+    fun habitNotificationId(habitId: Long): Int = 40_000_000 + habitId.toInt()
+
+    fun habitDoneActionRequestCode(habitId: Long): Int = 50_000_000 + (habitId.toInt() * 10)
+
+    fun habitSnoozeActionRequestCode(habitId: Long): Int = 50_000_000 + (habitId.toInt() * 10) + 1
+
+    fun habitSkipActionRequestCode(habitId: Long): Int = 50_000_000 + (habitId.toInt() * 10) + 2
+
+    fun habitLogActionRequestCode(habitId: Long): Int = 50_000_000 + (habitId.toInt() * 10) + 3
 }

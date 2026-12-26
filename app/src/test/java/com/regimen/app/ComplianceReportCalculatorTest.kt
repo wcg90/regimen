@@ -156,6 +156,83 @@ class ComplianceReportCalculatorTest {
         assertTrue(walkSummary.isHealthConnectLinked)
     }
 
+    @Test
+    fun clipsNewlyAddedMedicationBeforeCreatedAtWhileTrackingMissedDaysAfterCreation() {
+        val today = LocalDate.of(2026, 12, 13)
+        val brandNewMed = Medication(
+            id = 1L,
+            name = "New Med",
+            currentDosage = "5",
+            unit = "mg",
+            createdAt = today.atStartOfDay(utc).toInstant().toEpochMilli()
+        )
+        val threeDayOldMed = Medication(
+            id = 2L,
+            name = "Started 2 Days Ago",
+            currentDosage = "10",
+            unit = "mg",
+            createdAt = today.minusDays(2).atStartOfDay(utc).toInstant().toEpochMilli()
+        )
+        val schedules = listOf(
+            MedSchedule(10L, 1L, TimeBlock.MORNING, 480, DaysOfWeekMask.ALL_DAYS),
+            MedSchedule(20L, 2L, TimeBlock.MORNING, 480, DaysOfWeekMask.ALL_DAYS)
+        )
+
+        val report = ComplianceReportCalculator.calculate(
+            window = ReportWindow.DAYS_7,
+            medications = listOf(brandNewMed, threeDayOldMed),
+            schedules = schedules,
+            medLogs = emptyList(),
+            habits = emptyList(),
+            habitLogs = emptyList(),
+            today = today,
+            zoneId = utc
+        )
+
+        val newMedSummary = report.medSummaries.first { it.medId == 1L }
+        assertEquals(1, newMedSummary.expectedCount)
+        assertEquals(1, newMedSummary.missedCount)
+
+        val olderMedSummary = report.medSummaries.first { it.medId == 2L }
+        assertEquals(3, olderMedSummary.expectedCount)
+        assertEquals(3, olderMedSummary.missedCount)
+    }
+
+    @Test
+    fun tracksHabitSkippedCountWhileKeepingStrictCompletionPercent() {
+        val today = LocalDate.of(2026, 12, 13)
+        val habit = Habit(
+            id = 1L,
+            name = "Journal",
+            type = HabitType.YES_NO,
+            frequencyType = HabitFrequencyType.DAILY,
+            createdAt = today.minusDays(3).atStartOfDay(utc).toInstant().toEpochMilli() // 4 days total
+        )
+        val logs = listOf(
+            HabitLog(1L, 1L, today.minusDays(3).toEpochDay(), 1.0, completed = true, skipped = false),
+            HabitLog(2L, 1L, today.minusDays(2).toEpochDay(), 1.0, completed = true, skipped = false),
+            HabitLog(3L, 1L, today.minusDays(1).toEpochDay(), 0.0, completed = false, skipped = true)
+        )
+
+        val report = ComplianceReportCalculator.calculate(
+            window = ReportWindow.DAYS_7,
+            medications = emptyList(),
+            schedules = emptyList(),
+            medLogs = emptyList(),
+            habits = listOf(habit),
+            habitLogs = logs,
+            today = today,
+            zoneId = utc
+        )
+
+        val summary = report.habitSummaries.single()
+        assertEquals(2, summary.completedCount)
+        assertEquals(4, summary.targetCount)
+        assertEquals(1, summary.skippedCount)
+        // Strict: 2 / 4 = 50% (skipped still lowers adherence %)
+        assertEquals(50, summary.completionPercent)
+    }
+
     private fun scheduledLog(
         id: Long,
         medId: Long,

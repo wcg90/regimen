@@ -37,4 +37,39 @@ class AlarmConstantsTest {
     fun nagRequestCodeRejectsNagCountAboveMax() {
         AlarmConstants.nagRequestCode(1L, AlarmConstants.MAX_NAG_COUNT + 1)
     }
+
+    @Test
+    fun habitAndSystemIdsDoNotCollideWithMedicationIds() {
+        val allCodes = mutableSetOf<Int>()
+        for (scheduleId in 1L..20L) {
+            allCodes.add(AlarmConstants.primaryRequestCode(scheduleId))
+            allCodes.add(AlarmConstants.notificationId(scheduleId))
+            allCodes.add(AlarmConstants.snoozeRequestCode(scheduleId))
+            allCodes.add(AlarmConstants.takenActionRequestCode(scheduleId))
+            allCodes.add(AlarmConstants.snoozeActionRequestCode(scheduleId))
+            allCodes.add(AlarmConstants.skipActionRequestCode(scheduleId))
+        }
+        val slotId = AlarmConstants.slotNotificationId(20_800L, TimeBlock.MORNING, 480)
+        allCodes.add(slotId)
+        allCodes.add(AlarmConstants.slotTakenActionRequestCode(slotId))
+        allCodes.add(AlarmConstants.slotSnoozeActionRequestCode(slotId))
+        allCodes.add(AlarmConstants.slotSkipActionRequestCode(slotId))
+        allCodes.add(AlarmConstants.slotSnoozeRequestCode(TimeBlock.MORNING, 480))
+        allCodes.add(AlarmConstants.slotNagRequestCode(TimeBlock.MORNING, 480, 1))
+
+        for (habitId in 1L..20L) {
+            allCodes.add(AlarmConstants.habitPrimaryRequestCode(habitId))
+            allCodes.add(AlarmConstants.habitSnoozeRequestCode(habitId))
+            allCodes.add(AlarmConstants.habitNotificationId(habitId))
+            allCodes.add(AlarmConstants.habitDoneActionRequestCode(habitId))
+            allCodes.add(AlarmConstants.habitSnoozeActionRequestCode(habitId))
+            allCodes.add(AlarmConstants.habitSkipActionRequestCode(habitId))
+            allCodes.add(AlarmConstants.habitLogActionRequestCode(habitId))
+        }
+        allCodes.add(AlarmConstants.REFILL_ALERT_NOTIFICATION_ID)
+        allCodes.add(AlarmConstants.MIDNIGHT_ROLLOVER_REQUEST_CODE)
+
+        val expectedCount = (20 * 6) + 6 + (20 * 7) + 2
+        assertEquals(expectedCount, allCodes.size)
+    }
 }

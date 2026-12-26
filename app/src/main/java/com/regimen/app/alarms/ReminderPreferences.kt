@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.regimen.app.data.model.TimeBlock
 import kotlinx.coroutines.flow.Flow
@@ -137,11 +138,55 @@ class ReminderPreferences(context: Context) {
         }
     }
 
+    suspend fun getHabitSnoozeCount(dateEpochDay: Long, habitId: Long): Int {
+        val key = intPreferencesKey(HabitSnoozePolicy.keyName(dateEpochDay, habitId))
+        return dataStore.data.first()[key] ?: 0
+    }
+
+    suspend fun incrementHabitSnoozeCount(dateEpochDay: Long, habitId: Long): Int {
+        val targetKey = intPreferencesKey(HabitSnoozePolicy.keyName(dateEpochDay, habitId))
+        var updatedCount = 0
+        dataStore.edit { prefs ->
+            val staleKeys = prefs.asMap().keys.filter { key ->
+                HabitSnoozePolicy.isStaleKey(key.name, currentEpochDay = dateEpochDay)
+            }
+            for (staleKey in staleKeys) {
+                prefs.remove(staleKey)
+            }
+            updatedCount = (prefs[targetKey] ?: 0) + 1
+            prefs[targetKey] = updatedCount
+        }
+        return updatedCount
+    }
+
+    suspend fun clearHabitSnoozeCount(dateEpochDay: Long, habitId: Long) {
+        val key = intPreferencesKey(HabitSnoozePolicy.keyName(dateEpochDay, habitId))
+        dataStore.edit { prefs ->
+            prefs.remove(key)
+        }
+    }
+
+    suspend fun getAlertedLowSupplyMedIds(): Set<Long> {
+        val raw = dataStore.data.first()[KEY_ALERTED_LOW_SUPPLY_MED_IDS].orEmpty()
+        return raw.mapNotNull { it.toLongOrNull() }.toSet()
+    }
+
+    suspend fun setAlertedLowSupplyMedIds(ids: Set<Long>) {
+        dataStore.edit { prefs ->
+            if (ids.isEmpty()) {
+                prefs.remove(KEY_ALERTED_LOW_SUPPLY_MED_IDS)
+            } else {
+                prefs[KEY_ALERTED_LOW_SUPPLY_MED_IDS] = ids.map { it.toString() }.toSet()
+            }
+        }
+    }
+
     companion object {
         private val KEY_SNOOZE_MINUTES = intPreferencesKey("snooze_minutes")
         private val KEY_MORNING_MINUTES = intPreferencesKey("morning_time_minutes")
         private val KEY_AFTERNOON_MINUTES = intPreferencesKey("afternoon_time_minutes")
         private val KEY_EVENING_MINUTES = intPreferencesKey("evening_time_minutes")
         private val KEY_BEDTIME_MINUTES = intPreferencesKey("bedtime_time_minutes")
+        private val KEY_ALERTED_LOW_SUPPLY_MED_IDS = stringSetPreferencesKey("low_supply_alerted_med_ids")
     }
 }

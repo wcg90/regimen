@@ -34,7 +34,7 @@ data class BackupSummary(
 )
 
 object BackupPayload {
-    const val CURRENT_SCHEMA_VERSION = 5
+    const val CURRENT_SCHEMA_VERSION = 6
 
     fun toJson(data: BackupData): String {
         val root = JSONObject().apply {
@@ -53,6 +53,7 @@ object BackupPayload {
                         put("pillCount", med.pillCount)
                         put("refillThreshold", med.refillThreshold)
                         put("isActive", med.isActive)
+                        put("createdAt", med.createdAt)
                     }
                 )
             }
@@ -171,6 +172,7 @@ object BackupPayload {
             ?: throw IllegalArgumentException("Backup missing 'medications' array")
         val medications = mutableListOf<Medication>()
         val medIds = HashSet<Long>(medsArray.length())
+        val medIdsMissingCreatedAt = HashSet<Long>()
 
         for (i in 0 until medsArray.length()) {
             val obj = medsArray.getJSONObject(i)
@@ -179,6 +181,15 @@ object BackupPayload {
             require(medIds.add(id)) { "Duplicate medication id: $id" }
             val name = obj.getString("name").trim()
             require(name.isNotEmpty()) { "Medication $id has empty name" }
+
+            val parsedCreatedAt = if (obj.has("createdAt") && !obj.isNull("createdAt")) {
+                obj.getLong("createdAt").takeIf { it > 0L }
+            } else {
+                null
+            }
+            if (parsedCreatedAt == null) {
+                medIdsMissingCreatedAt.add(id)
+            }
 
             medications.add(
                 Medication(
@@ -189,7 +200,8 @@ object BackupPayload {
                     isPrn = obj.getBoolean("isPrn"),
                     pillCount = obj.getDouble("pillCount"),
                     refillThreshold = obj.getDouble("refillThreshold"),
-                    isActive = obj.getBoolean("isActive")
+                    isActive = obj.getBoolean("isActive"),
+                    createdAt = parsedCreatedAt ?: 0L
                 )
             )
         }
@@ -383,10 +395,33 @@ object BackupPayload {
             }
         }
 
+        val normalizedMedications = if (medIdsMissingCreatedAt.isEmpty()) {
+            medications
+        } else {
+            val earliestLogByMed = HashMap<Long, Long>()
+            for (log in logs) {
+                val ts = if (log.scheduleId != null) log.scheduledFor else log.loggedAt
+                val existing = earliestLogByMed[log.medId]
+                if (existing == null || ts < existing) {
+                    earliestLogByMed[log.medId] = ts
+                }
+            }
+            medications.map { med ->
+                if (med.id in medIdsMissingCreatedAt) {
+                    val backfilled = earliestLogByMed[med.id]
+                        ?: exportedAt.takeIf { it > 0L }
+                        ?: 0L
+                    med.copy(createdAt = backfilled)
+                } else {
+                    med
+                }
+            }
+        }
+
         return BackupData(
             schemaVersion = schemaVersion,
             exportedAt = exportedAt,
-            medications = medications,
+            medications = normalizedMedications,
             schedules = schedules,
             logs = logs,
             habits = habits,

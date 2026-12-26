@@ -45,6 +45,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -54,14 +58,17 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.regimen.app.alarms.NotificationHelper
 import com.regimen.app.alarms.ReminderSettings
 import com.regimen.app.data.entity.Habit
 import com.regimen.app.data.model.HabitComparisonMode
@@ -70,6 +77,7 @@ import com.regimen.app.data.model.HabitType
 import com.regimen.app.data.model.HealthConnectMetric
 import com.regimen.app.healthconnect.HabitSyncIssueKind
 import com.regimen.app.ui.meds.MedFormatters
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -77,11 +85,16 @@ import java.time.LocalDate
 fun HabitsScreen(
     viewModel: HabitsViewModel,
     reminderSettings: ReminderSettings = ReminderSettings(),
+    pendingNumericHabitId: Long? = null,
+    onConsumePendingNumericHabit: () -> Unit = {},
     onRequestHealthConnectPermissions: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
 
     var showEditor by remember { mutableStateOf(false) }
     var editingHabit by remember { mutableStateOf<Habit?>(null) }
@@ -94,12 +107,24 @@ fun HabitsScreen(
         viewModel.syncOnTabOpened()
     }
 
+    LaunchedEffect(pendingNumericHabitId, state.activeHabits) {
+        val targetId = pendingNumericHabitId ?: return@LaunchedEffect
+        val match = state.activeHabits.firstOrNull { it.habit.id == targetId }
+        if (match != null) {
+            viewModel.jumpToToday()
+            numericInputTarget = match
+            NotificationHelper.dismissHabitNotification(context, match.habit.id)
+            onConsumePendingNumericHabit()
+        }
+    }
+
     val detailItem = detailHabitId?.let { id ->
         state.activeHabits.firstOrNull { it.habit.id == id }
     }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {
@@ -210,7 +235,30 @@ fun HabitsScreen(
                         onToggleYesNo = { viewModel.toggleYesNo(item.habit.id) },
                         onIncrement = { delta -> viewModel.adjustNumeric(item, delta) },
                         onOpenNumericInput = { numericInputTarget = item },
-                        onSkipToday = { viewModel.skipHabitToday(item.habit.id) },
+                        onSkipToday = {
+                            val prevCompleted = item.isCompletedToday
+                            val prevValue = item.todayValue
+                            val isNumeric = item.habit.type == HabitType.NUMERIC
+                            val targetEpochDay = state.selectedDate.toEpochDay()
+                            viewModel.skipHabitToday(item.habit.id)
+                            scope.launch {
+                                snackbarHostState.currentSnackbarData?.dismiss()
+                                val result = snackbarHostState.showSnackbar(
+                                    message = "Skipped ${item.habit.name}",
+                                    actionLabel = "Undo",
+                                    duration = SnackbarDuration.Short
+                                )
+                                if (result == SnackbarResult.ActionPerformed) {
+                                    viewModel.restoreHabitAfterSkipUndo(
+                                        habitId = item.habit.id,
+                                        dateEpochDay = targetEpochDay,
+                                        previousCompleted = prevCompleted,
+                                        previousValue = prevValue,
+                                        isNumeric = isNumeric
+                                    )
+                                }
+                            }
+                        },
                         onUnskipToday = { viewModel.unskipHabitToday(item.habit.id) }
                     )
                 }

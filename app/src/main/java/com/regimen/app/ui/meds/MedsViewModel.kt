@@ -16,8 +16,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -33,9 +35,10 @@ class MedsViewModel(
 
     private val exactAlarmPermissionState = MutableStateFlow(alarmScheduler.canScheduleExactAlarms())
     private val selectedDateState = MutableStateFlow<LocalDate?>(null)
+    private val resumeDateState = MutableStateFlow(LocalDate.now())
 
-    // Re-emits if the local calendar date rolls over while the app stays open.
-    private val currentDateFlow = flow {
+    // Re-emits if the local calendar date rolls over while the app stays open or resumes from Doze.
+    private val midnightTickFlow = flow {
         while (true) {
             val today = LocalDate.now()
             emit(today)
@@ -44,6 +47,11 @@ class MedsViewModel(
             val waitMillis = (nextMidnight - System.currentTimeMillis() + 500L).coerceAtLeast(1_000L)
             delay(waitMillis)
         }
+    }
+    private val currentDateFlow = merge(midnightTickFlow, resumeDateState).distinctUntilChanged()
+
+    fun refreshDateIfNeeded() {
+        resumeDateState.value = LocalDate.now()
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -256,6 +264,27 @@ class MedsViewModel(
     fun clearDoseLog(dose: ScheduledDoseItem) {
         viewModelScope.launch {
             repository.clearScheduledDoseLog(
+                scheduleId = dose.schedule.id,
+                scheduledFor = dose.scheduledFor
+            )
+        }
+    }
+
+    fun clearDoseLogs(doses: List<ScheduledDoseItem>) {
+        if (doses.isEmpty()) return
+        viewModelScope.launch {
+            for (dose in doses) {
+                repository.clearScheduledDoseLog(
+                    scheduleId = dose.schedule.id,
+                    scheduledFor = dose.scheduledFor
+                )
+            }
+        }
+    }
+
+    fun markDoseTaken(dose: ScheduledDoseItem) {
+        viewModelScope.launch {
+            repository.markScheduledDoseTaken(
                 scheduleId = dose.schedule.id,
                 scheduledFor = dose.scheduledFor
             )

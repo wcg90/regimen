@@ -10,6 +10,7 @@ import com.regimen.app.data.entity.Habit
 import com.regimen.app.data.model.HealthConnectMetric
 import com.regimen.app.domain.HabitStatsCalculator
 import com.regimen.app.healthconnect.HabitSyncIssue
+import com.regimen.app.healthconnect.HealthConnectBackgroundSyncScheduler
 import com.regimen.app.healthconnect.HealthConnectHabitSyncManager
 import com.regimen.app.healthconnect.HealthConnectPermissions
 import com.regimen.app.healthconnect.HealthConnectSyncCoordinator
@@ -19,8 +20,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -31,7 +34,8 @@ import java.util.Locale
 class HabitsViewModel(
     private val appContext: Context,
     private val repository: RegimenRepository,
-    private val healthConnectSyncManager: HealthConnectHabitSyncManager
+    private val healthConnectSyncManager: HealthConnectHabitSyncManager,
+    private val healthConnectBackgroundSyncScheduler: HealthConnectBackgroundSyncScheduler? = null
 ) : ViewModel() {
 
     private val hcSupportedState = MutableStateFlow(HealthConnectPermissions.isSupported(appContext))
@@ -39,8 +43,9 @@ class HabitsViewModel(
     private val hcSyncingState = MutableStateFlow(false)
     private val hcStatusMessageState = MutableStateFlow<String?>(null)
     private val selectedDateState = MutableStateFlow<LocalDate?>(null)
+    private val resumeDateState = MutableStateFlow(LocalDate.now())
 
-    private val currentDateFlow = flow {
+    private val midnightTickFlow = flow {
         while (true) {
             val today = LocalDate.now()
             emit(today)
@@ -49,6 +54,11 @@ class HabitsViewModel(
             val waitMillis = (nextMidnight - System.currentTimeMillis() + 500L).coerceAtLeast(1_000L)
             delay(waitMillis)
         }
+    }
+    private val currentDateFlow = merge(midnightTickFlow, resumeDateState).distinctUntilChanged()
+
+    fun refreshDateIfNeeded() {
+        resumeDateState.value = LocalDate.now()
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -254,24 +264,28 @@ class HabitsViewModel(
     fun saveHabit(habit: Habit) {
         viewModelScope.launch {
             repository.saveHabit(habit)
+            healthConnectBackgroundSyncScheduler?.syncSchedule()
         }
     }
 
     fun archiveHabit(habitId: Long) {
         viewModelScope.launch {
             repository.setHabitArchived(habitId, isArchived = true)
+            healthConnectBackgroundSyncScheduler?.syncSchedule()
         }
     }
 
     fun unarchiveHabit(habitId: Long) {
         viewModelScope.launch {
             repository.setHabitArchived(habitId, isArchived = false)
+            healthConnectBackgroundSyncScheduler?.syncSchedule()
         }
     }
 
     fun deleteHabit(habitId: Long) {
         viewModelScope.launch {
             repository.deleteHabit(habitId)
+            healthConnectBackgroundSyncScheduler?.syncSchedule()
         }
     }
 
@@ -292,6 +306,38 @@ class HabitsViewModel(
                 habitId = habitId,
                 dateEpochDay = targetEpochDay
             )
+        }
+    }
+
+    fun restoreHabitAfterSkipUndo(
+        habitId: Long,
+        dateEpochDay: Long,
+        previousCompleted: Boolean,
+        previousValue: Double,
+        isNumeric: Boolean
+    ) {
+        viewModelScope.launch {
+            when {
+                isNumeric && previousValue > 0.0 -> {
+                    repository.updateNumericHabitValue(
+                        habitId = habitId,
+                        dateEpochDay = dateEpochDay,
+                        newValue = previousValue
+                    )
+                }
+                previousCompleted -> {
+                    repository.markHabitCompletedForDate(
+                        habitId = habitId,
+                        dateEpochDay = dateEpochDay
+                    )
+                }
+                else -> {
+                    repository.unskipHabitForDate(
+                        habitId = habitId,
+                        dateEpochDay = dateEpochDay
+                    )
+                }
+            }
         }
     }
 
@@ -348,7 +394,8 @@ class HabitsViewModel(
                     return HabitsViewModel(
                         appContext = appContext.applicationContext,
                         repository = container.repository,
-                        healthConnectSyncManager = container.healthConnectSyncManager
+                        healthConnectSyncManager = container.healthConnectSyncManager,
+                        healthConnectBackgroundSyncScheduler = container.healthConnectBackgroundSyncScheduler
                     ) as T
                 }
             }

@@ -17,6 +17,7 @@ import com.regimen.app.data.model.TimeBlock
 import com.regimen.app.data.model.WorkoutSubtype
 import kotlinx.coroutines.flow.Flow
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 
 class RegimenRepository(
@@ -71,8 +72,14 @@ class RegimenRepository(
             if (cleanMed.id == 0L) {
                 savedMedId = medicationDao.insert(cleanMed)
             } else {
-                // Update in place so existing MedLog rows & dosageSnapshots remain untouched.
-                medicationDao.update(cleanMed)
+                // Update in place so existing MedLog rows, dosageSnapshots, and createdAt remain intact.
+                val existing = medicationDao.getById(cleanMed.id)
+                val preservedCreatedAt = if (existing != null && existing.createdAt > 0L) {
+                    if (cleanMed.createdAt > 0L) minOf(existing.createdAt, cleanMed.createdAt) else existing.createdAt
+                } else {
+                    cleanMed.createdAt
+                }
+                medicationDao.update(cleanMed.copy(createdAt = preservedCreatedAt))
                 savedMedId = cleanMed.id
             }
 
@@ -120,6 +127,7 @@ class RegimenRepository(
         for (schedule in activeSchedulesToArm) {
             alarmCoordinator.scheduleNextPrimaryAlarm(schedule)
         }
+        alarmCoordinator.onMedicationSupplyChanged(database, emptySet())
         onDataChanged()
 
         return savedMedId
@@ -133,6 +141,7 @@ class RegimenRepository(
         val (dayStart, dayEnd) = AlarmTimeCalculator.dayRangeMillis(scheduledFor)
         var shouldCancelNags = false
         var affectedSlot: Triple<Long, TimeBlock, Int>? = null
+        val crossedLowSupplyMedIds = mutableSetOf<Long>()
 
         database.withTransaction {
             val schedule = scheduleDao.getById(scheduleId) ?: return@withTransaction
@@ -163,6 +172,10 @@ class RegimenRepository(
                     )
                     val updatedCount = (med.pillCount + extraTakenQty - 1.0).coerceAtLeast(0.0)
                     medicationDao.updatePillCount(med.id, updatedCount)
+                    medicationDao.updateCreatedAtIfEarlier(med.id, scheduledFor)
+                    if (med.isActive && med.pillCount > med.refillThreshold && updatedCount <= med.refillThreshold) {
+                        crossedLowSupplyMedIds.add(med.id)
+                    }
                     shouldCancelNags = true
                 }
                 null -> {
@@ -179,6 +192,10 @@ class RegimenRepository(
                     )
                     val updatedCount = (med.pillCount - 1.0).coerceAtLeast(0.0)
                     medicationDao.updatePillCount(med.id, updatedCount)
+                    medicationDao.updateCreatedAtIfEarlier(med.id, scheduledFor)
+                    if (med.isActive && med.pillCount > med.refillThreshold && updatedCount <= med.refillThreshold) {
+                        crossedLowSupplyMedIds.add(med.id)
+                    }
                     shouldCancelNags = true
                 }
             }
@@ -190,6 +207,7 @@ class RegimenRepository(
         affectedSlot?.let { (epochDay, block, minutes) ->
             alarmCoordinator.syncSlotNotification(database, epochDay, block, minutes)
         }
+        alarmCoordinator.onMedicationSupplyChanged(database, crossedLowSupplyMedIds)
         onDataChanged()
     }
 
@@ -201,6 +219,7 @@ class RegimenRepository(
         val (dayStart, dayEnd) = AlarmTimeCalculator.dayRangeMillis(scheduledFor)
         var changed = false
         var affectedSlot: Triple<Long, TimeBlock, Int>? = null
+        val crossedLowSupplyMedIds = mutableSetOf<Long>()
 
         database.withTransaction {
             val schedule = scheduleDao.getById(scheduleId) ?: return@withTransaction
@@ -246,6 +265,10 @@ class RegimenRepository(
 
             val updatedCount = (med.pillCount + extraTakenQty - 1.0).coerceAtLeast(0.0)
             medicationDao.updatePillCount(med.id, updatedCount)
+            medicationDao.updateCreatedAtIfEarlier(med.id, scheduledFor)
+            if (med.isActive && med.pillCount > med.refillThreshold && updatedCount <= med.refillThreshold) {
+                crossedLowSupplyMedIds.add(med.id)
+            }
             changed = true
         }
 
@@ -253,6 +276,7 @@ class RegimenRepository(
         affectedSlot?.let { (epochDay, block, minutes) ->
             alarmCoordinator.syncSlotNotification(database, epochDay, block, minutes)
         }
+        alarmCoordinator.onMedicationSupplyChanged(database, crossedLowSupplyMedIds)
         if (changed) {
             onDataChanged()
         }
@@ -296,6 +320,7 @@ class RegimenRepository(
                             quantityTaken = 0.0
                         )
                     )
+                    medicationDao.updateCreatedAtIfEarlier(med.id, scheduledFor)
                 }
                 null -> {
                     logDao.insert(
@@ -309,6 +334,7 @@ class RegimenRepository(
                             quantityTaken = 0.0
                         )
                     )
+                    medicationDao.updateCreatedAtIfEarlier(med.id, scheduledFor)
                 }
             }
         }
@@ -317,6 +343,7 @@ class RegimenRepository(
         affectedSlot?.let { (epochDay, block, minutes) ->
             alarmCoordinator.syncSlotNotification(database, epochDay, block, minutes)
         }
+        alarmCoordinator.onMedicationSupplyChanged(database, emptySet())
         onDataChanged()
     }
 
@@ -346,6 +373,7 @@ class RegimenRepository(
         affectedSlot?.let { (epochDay, block, minutes) ->
             alarmCoordinator.syncSlotNotification(database, epochDay, block, minutes)
         }
+        alarmCoordinator.onMedicationSupplyChanged(database, emptySet())
         onDataChanged()
     }
 
@@ -356,6 +384,7 @@ class RegimenRepository(
         if (doses.isEmpty()) return
         val resolvedScheduleIds = mutableListOf<Long>()
         val affectedSlots = LinkedHashSet<Triple<Long, TimeBlock, Int>>()
+        val crossedLowSupplyMedIds = mutableSetOf<Long>()
         val zone = ZoneId.systemDefault()
 
         database.withTransaction {
@@ -404,6 +433,10 @@ class RegimenRepository(
 
                 val updatedCount = (med.pillCount + extraTakenQty - 1.0).coerceAtLeast(0.0)
                 medicationDao.updatePillCount(med.id, updatedCount)
+                medicationDao.updateCreatedAtIfEarlier(med.id, scheduledFor)
+                if (med.isActive && med.pillCount > med.refillThreshold && updatedCount <= med.refillThreshold) {
+                    crossedLowSupplyMedIds.add(med.id)
+                }
                 resolvedScheduleIds.add(scheduleId)
             }
         }
@@ -414,6 +447,7 @@ class RegimenRepository(
         for ((epochDay, block, minutes) in affectedSlots) {
             alarmCoordinator.syncSlotNotification(database, epochDay, block, minutes)
         }
+        alarmCoordinator.onMedicationSupplyChanged(database, crossedLowSupplyMedIds)
         onDataChanged()
     }
 
@@ -457,6 +491,7 @@ class RegimenRepository(
                             quantityTaken = 0.0
                         )
                     )
+                    medicationDao.updateCreatedAtIfEarlier(med.id, scheduledFor)
                 } else if (primary.status != MedLogStatus.SKIPPED) {
                     logDao.update(
                         primary.copy(
@@ -466,6 +501,7 @@ class RegimenRepository(
                             quantityTaken = 0.0
                         )
                     )
+                    medicationDao.updateCreatedAtIfEarlier(med.id, scheduledFor)
                 }
                 resolvedScheduleIds.add(scheduleId)
             }
@@ -497,6 +533,7 @@ class RegimenRepository(
         timestampMillis: Long
     ) {
         val qty = quantityTaken.coerceAtLeast(0.1)
+        val crossedLowSupplyMedIds = mutableSetOf<Long>()
         database.withTransaction {
             val med = medicationDao.getById(medId) ?: return@withTransaction
             logDao.insert(
@@ -512,7 +549,12 @@ class RegimenRepository(
             )
             val updatedCount = (med.pillCount - qty).coerceAtLeast(0.0)
             medicationDao.updatePillCount(med.id, updatedCount)
+            medicationDao.updateCreatedAtIfEarlier(med.id, timestampMillis)
+            if (med.isActive && med.pillCount > med.refillThreshold && updatedCount <= med.refillThreshold) {
+                crossedLowSupplyMedIds.add(med.id)
+            }
         }
+        alarmCoordinator.onMedicationSupplyChanged(database, crossedLowSupplyMedIds)
         onDataChanged()
     }
 
@@ -526,6 +568,7 @@ class RegimenRepository(
                 medicationDao.updatePillCount(med.id, restored)
             }
         }
+        alarmCoordinator.onMedicationSupplyChanged(database, emptySet())
         onDataChanged()
     }
 
@@ -535,6 +578,7 @@ class RegimenRepository(
             val med = medicationDao.getById(medId) ?: return@withTransaction
             medicationDao.updatePillCount(medId, (med.pillCount + addedQuantity).coerceAtLeast(0.0))
         }
+        alarmCoordinator.onMedicationSupplyChanged(database, emptySet())
         onDataChanged()
     }
 
@@ -553,6 +597,7 @@ class RegimenRepository(
         } else {
             schedules.forEach { alarmCoordinator.scheduleNextPrimaryAlarm(it) }
         }
+        alarmCoordinator.onMedicationSupplyChanged(database, emptySet())
         onDataChanged()
     }
 
@@ -560,6 +605,7 @@ class RegimenRepository(
         val schedules = scheduleDao.getByMedId(medId)
         schedules.forEach { alarmCoordinator.cancelAllForSchedule(it.id) }
         medicationDao.deleteById(medId)
+        alarmCoordinator.onMedicationSupplyChanged(database, emptySet())
         onDataChanged()
     }
 
@@ -584,21 +630,23 @@ class RegimenRepository(
             HabitComparisonMode.AT_LEAST
         }
 
+        var savedHabit: Habit? = null
         val savedId = database.withTransaction {
             if (habit.id == 0L) {
                 val sortOrder = if (habit.sortOrder > 0) habit.sortOrder else habitDao.getNextSortOrder()
-                habitDao.insert(
-                    habit.copy(
-                        name = cleanName,
-                        targetValue = cleanTarget,
-                        unit = cleanUnit,
-                        frequencyTarget = cleanFrequencyTarget,
-                        sortOrder = sortOrder,
-                        reminderTimeMinutes = cleanReminderTime,
-                        healthConnectSubtype = cleanSubtype,
-                        comparisonMode = cleanComparisonMode
-                    )
+                val draft = habit.copy(
+                    name = cleanName,
+                    targetValue = cleanTarget,
+                    unit = cleanUnit,
+                    frequencyTarget = cleanFrequencyTarget,
+                    sortOrder = sortOrder,
+                    reminderTimeMinutes = cleanReminderTime,
+                    healthConnectSubtype = cleanSubtype,
+                    comparisonMode = cleanComparisonMode
                 )
+                val id = habitDao.insert(draft)
+                savedHabit = draft.copy(id = id)
+                id
             } else {
                 val updated = habit.copy(
                     name = cleanName,
@@ -610,7 +658,15 @@ class RegimenRepository(
                     comparisonMode = cleanComparisonMode
                 )
                 habitDao.update(updated)
+                savedHabit = updated
                 updated.id
+            }
+        }
+        savedHabit?.let { resulting ->
+            if (!resulting.isArchived && resulting.reminderTimeMinutes != null) {
+                alarmCoordinator.scheduleNextHabitReminder(resulting)
+            } else {
+                alarmCoordinator.cancelHabitReminder(resulting.id)
             }
         }
         onDataChanged()
@@ -618,13 +674,23 @@ class RegimenRepository(
     }
 
     suspend fun setHabitArchived(habitId: Long, isArchived: Boolean) {
+        var habit: Habit? = null
         database.withTransaction {
             habitDao.setArchived(habitId, isArchived)
+            habit = habitDao.getById(habitId)
+        }
+        if (isArchived) {
+            alarmCoordinator.cancelHabitReminder(habitId)
+        } else {
+            habit?.takeIf { it.reminderTimeMinutes != null }?.let {
+                alarmCoordinator.scheduleNextHabitReminder(it)
+            }
         }
         onDataChanged()
     }
 
     suspend fun deleteHabit(habitId: Long) {
+        alarmCoordinator.cancelHabitReminder(habitId)
         database.withTransaction {
             habitDao.deleteById(habitId)
         }
@@ -636,6 +702,7 @@ class RegimenRepository(
         dateEpochDay: Long,
         nowMillis: Long = System.currentTimeMillis()
     ) {
+        var resolvedToday = false
         database.withTransaction {
             habitDao.getById(habitId) ?: return@withTransaction
             val existing = habitLogDao.getByHabitAndDate(habitId, dateEpochDay)
@@ -665,6 +732,10 @@ class RegimenRepository(
                     )
                 )
             }
+            resolvedToday = nextCompleted && dateEpochDay == LocalDate.now().toEpochDay()
+        }
+        if (resolvedToday) {
+            alarmCoordinator.onHabitResolvedForToday(habitId, dateEpochDay)
         }
         onDataChanged()
     }
@@ -676,6 +747,7 @@ class RegimenRepository(
         nowMillis: Long = System.currentTimeMillis()
     ) {
         val safeValue = newValue.coerceAtLeast(0.0)
+        var resolvedToday = false
         database.withTransaction {
             val habit = habitDao.getById(habitId) ?: return@withTransaction
             val target = (habit.targetValue ?: 1.0).coerceAtLeast(0.1)
@@ -705,6 +777,10 @@ class RegimenRepository(
                     )
                 )
             }
+            resolvedToday = isCompleted && dateEpochDay == LocalDate.now().toEpochDay()
+        }
+        if (resolvedToday) {
+            alarmCoordinator.onHabitResolvedForToday(habitId, dateEpochDay)
         }
         onDataChanged()
     }
@@ -714,6 +790,7 @@ class RegimenRepository(
         dateEpochDay: Long,
         nowMillis: Long = System.currentTimeMillis()
     ) {
+        var resolvedToday = false
         database.withTransaction {
             habitDao.getById(habitId) ?: return@withTransaction
             val existing = habitLogDao.getByHabitAndDate(habitId, dateEpochDay)
@@ -739,6 +816,10 @@ class RegimenRepository(
                     )
                 )
             }
+            resolvedToday = dateEpochDay == LocalDate.now().toEpochDay()
+        }
+        if (resolvedToday) {
+            alarmCoordinator.onHabitResolvedForToday(habitId, dateEpochDay)
         }
         onDataChanged()
     }
@@ -815,6 +896,9 @@ class RegimenRepository(
                 )
             }
         }
+        if (dateEpochDay == LocalDate.now().toEpochDay()) {
+            alarmCoordinator.onHabitResolvedForToday(habitId, dateEpochDay)
+        }
         onDataChanged()
     }
 
@@ -850,7 +934,7 @@ class RegimenRepository(
         completed: Boolean,
         nowMillis: Long = System.currentTimeMillis()
     ): Boolean {
-        return database.withTransaction {
+        val updated = database.withTransaction {
             val existing = habitLogDao.getByHabitAndDate(habitId, dateEpochDay)
             if (existing?.source == HabitLogSource.MANUAL || existing?.skipped == true) {
                 return@withTransaction false
@@ -882,5 +966,9 @@ class RegimenRepository(
             }
             true
         }
+        if (updated && completed && dateEpochDay == LocalDate.now().toEpochDay()) {
+            alarmCoordinator.onHabitResolvedForToday(habitId, dateEpochDay)
+        }
+        return updated
     }
 }

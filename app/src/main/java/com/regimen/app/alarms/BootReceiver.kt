@@ -36,6 +36,7 @@ class BootReceiver : BroadcastReceiver() {
                 app.container.alarmScheduler.rescheduleAllActiveAlarms(app.container.database)
                 if (action != AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED) {
                     app.container.dailyAutoBackupScheduler.syncSchedule()
+                    app.container.healthConnectBackgroundSyncScheduler.syncSchedule()
                     RegimenWidgetUpdater.refreshAll(context)
                 }
             } finally {

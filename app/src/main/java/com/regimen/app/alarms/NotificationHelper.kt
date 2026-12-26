@@ -13,27 +13,53 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.regimen.app.MainActivity
 import com.regimen.app.R
+import com.regimen.app.data.entity.Habit
 import com.regimen.app.data.entity.MedSchedule
 import com.regimen.app.data.entity.Medication
 import com.regimen.app.data.model.TimeBlock
+import com.regimen.app.ui.navigation.RegimenDestination
 
 object NotificationHelper {
 
     fun ensureChannel(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        val existing = manager.getNotificationChannel(AlarmConstants.CHANNEL_ID_MED_REMINDERS)
-        if (existing != null) return
 
-        val channel = NotificationChannel(
-            AlarmConstants.CHANNEL_ID_MED_REMINDERS,
-            "Medication Reminders",
-            NotificationManager.IMPORTANCE_HIGH
-        ).apply {
-            description = "Exact-time medication dose reminders and follow-up nags"
-            enableVibration(true)
-            setShowBadge(true)
+        if (manager.getNotificationChannel(AlarmConstants.CHANNEL_ID_MED_REMINDERS) == null) {
+            val channel = NotificationChannel(
+                AlarmConstants.CHANNEL_ID_MED_REMINDERS,
+                "Medication Reminders",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Exact-time medication dose reminders and follow-up nags"
+                enableVibration(true)
+                setShowBadge(true)
+            }
+            manager.createNotificationChannel(channel)
         }
-        manager.createNotificationChannel(channel)
+
+        if (manager.getNotificationChannel(AlarmConstants.CHANNEL_ID_HABIT_REMINDERS) == null) {
+            val habitChannel = NotificationChannel(
+                AlarmConstants.CHANNEL_ID_HABIT_REMINDERS,
+                "Habit Reminders",
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = "Gentle reminders for scheduled daily and weekly habits"
+                setShowBadge(true)
+            }
+            manager.createNotificationChannel(habitChannel)
+        }
+
+        if (manager.getNotificationChannel(AlarmConstants.CHANNEL_ID_REFILL_ALERTS) == null) {
+            val refillChannel = NotificationChannel(
+                AlarmConstants.CHANNEL_ID_REFILL_ALERTS,
+                "Refill Alerts",
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = "Privacy-safe alerts when medication supply reaches its refill threshold"
+                setShowBadge(true)
+            }
+            manager.createNotificationChannel(refillChannel)
+        }
     }
 
     fun hasNotificationPermission(context: Context): Boolean {
@@ -77,6 +103,7 @@ object NotificationHelper {
 
         val contentIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(AlarmConstants.EXTRA_NAV_DESTINATION, RegimenDestination.MEDS.route)
         }
         val contentPendingIntent = PendingIntent.getActivity(
             context,
@@ -176,6 +203,7 @@ object NotificationHelper {
 
         val contentIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(AlarmConstants.EXTRA_NAV_DESTINATION, RegimenDestination.MEDS.route)
         }
         val contentPendingIntent = PendingIntent.getActivity(
             context,
@@ -262,5 +290,154 @@ object NotificationHelper {
     fun dismissNotification(context: Context, scheduleId: Long) {
         NotificationManagerCompat.from(context)
             .cancel(AlarmConstants.notificationId(scheduleId))
+    }
+
+    fun showHabitReminder(
+        context: Context,
+        habit: Habit,
+        dateEpochDay: Long,
+        currentValue: Double,
+        snoozeMinutes: Int,
+        snoozeCount: Int = 0,
+        isSnoozed: Boolean = false
+    ) {
+        ensureChannel(context)
+        if (!hasNotificationPermission(context)) return
+
+        val notificationId = AlarmConstants.habitNotificationId(habit.id)
+        val copy = HabitReminderHelper.formatCopy(
+            habit = habit,
+            currentValue = currentValue,
+            snoozeMinutes = snoozeMinutes,
+            snoozeCount = snoozeCount,
+            isSnoozed = isSnoozed
+        )
+
+        val contentIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(AlarmConstants.EXTRA_NAV_DESTINATION, RegimenDestination.HABITS.route)
+        }
+        val contentPendingIntent = PendingIntent.getActivity(
+            context,
+            notificationId,
+            contentIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val primaryPendingIntent = if (copy.isNumericLogAction) {
+            val logIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(AlarmConstants.EXTRA_NAV_DESTINATION, RegimenDestination.HABITS.route)
+                putExtra(AlarmConstants.EXTRA_OPEN_NUMERIC_HABIT_ID, habit.id)
+            }
+            PendingIntent.getActivity(
+                context,
+                AlarmConstants.habitLogActionRequestCode(habit.id),
+                logIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        } else {
+            val doneIntent = Intent(context, NotificationActionReceiver::class.java).apply {
+                action = AlarmConstants.ACTION_HABIT_NOTIFICATION_DONE
+                putExtra(AlarmConstants.EXTRA_HABIT_ID, habit.id)
+                putExtra(AlarmConstants.EXTRA_DATE_EPOCH_DAY, dateEpochDay)
+            }
+            PendingIntent.getBroadcast(
+                context,
+                AlarmConstants.habitDoneActionRequestCode(habit.id),
+                doneIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }
+
+        val snoozeIntent = Intent(context, NotificationActionReceiver::class.java).apply {
+            action = AlarmConstants.ACTION_HABIT_NOTIFICATION_SNOOZE
+            putExtra(AlarmConstants.EXTRA_HABIT_ID, habit.id)
+            putExtra(AlarmConstants.EXTRA_DATE_EPOCH_DAY, dateEpochDay)
+            putExtra(AlarmConstants.EXTRA_SNOOZE_COUNT, snoozeCount)
+        }
+        val snoozePendingIntent = PendingIntent.getBroadcast(
+            context,
+            AlarmConstants.habitSnoozeActionRequestCode(habit.id),
+            snoozeIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val skipIntent = Intent(context, NotificationActionReceiver::class.java).apply {
+            action = AlarmConstants.ACTION_HABIT_NOTIFICATION_SKIP
+            putExtra(AlarmConstants.EXTRA_HABIT_ID, habit.id)
+            putExtra(AlarmConstants.EXTRA_DATE_EPOCH_DAY, dateEpochDay)
+        }
+        val skipPendingIntent = PendingIntent.getBroadcast(
+            context,
+            AlarmConstants.habitSkipActionRequestCode(habit.id),
+            skipIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val builder = NotificationCompat.Builder(context, AlarmConstants.CHANNEL_ID_HABIT_REMINDERS)
+            .setSmallIcon(R.drawable.ic_notification_pill)
+            .setContentTitle(copy.title)
+            .setContentText(copy.body)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setAutoCancel(true)
+            .setContentIntent(contentPendingIntent)
+            .addAction(0, copy.primaryActionLabel, primaryPendingIntent)
+
+        copy.snoozeActionLabel?.let { snoozeLabel ->
+            builder.addAction(0, snoozeLabel, snoozePendingIntent)
+        }
+        builder.addAction(0, copy.skipActionLabel, skipPendingIntent)
+
+        try {
+            NotificationManagerCompat.from(context).notify(notificationId, builder.build())
+        } catch (_: SecurityException) {
+            // Permission revoked concurrently; fail safely.
+        }
+    }
+
+    fun dismissHabitNotification(context: Context, habitId: Long) {
+        NotificationManagerCompat.from(context)
+            .cancel(AlarmConstants.habitNotificationId(habitId))
+    }
+
+    fun showLowSupplyAlert(context: Context, lowSupplyCount: Int) {
+        ensureChannel(context)
+        if (!hasNotificationPermission(context)) return
+
+        val copy = RefillAlertHelper.formatCopy(lowSupplyCount)
+        val contentIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(AlarmConstants.EXTRA_NAV_DESTINATION, RegimenDestination.MEDS.route)
+        }
+        val contentPendingIntent = PendingIntent.getActivity(
+            context,
+            AlarmConstants.REFILL_ALERT_NOTIFICATION_ID,
+            contentIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(context, AlarmConstants.CHANNEL_ID_REFILL_ALERTS)
+            .setSmallIcon(R.drawable.ic_notification_pill)
+            .setContentTitle(copy.title)
+            .setContentText(copy.body)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setAutoCancel(true)
+            .setContentIntent(contentPendingIntent)
+            .build()
+
+        try {
+            NotificationManagerCompat.from(context)
+                .notify(AlarmConstants.REFILL_ALERT_NOTIFICATION_ID, notification)
+        } catch (_: SecurityException) {
+            // Permission revoked concurrently; fail safely.
+        }
+    }
+
+    fun dismissLowSupplyAlert(context: Context) {
+        NotificationManagerCompat.from(context)
+            .cancel(AlarmConstants.REFILL_ALERT_NOTIFICATION_ID)
     }
 }

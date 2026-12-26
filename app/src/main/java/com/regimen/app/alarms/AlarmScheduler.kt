@@ -7,6 +7,7 @@ import android.content.Intent
 import android.os.Build
 import com.regimen.app.data.RegimenDatabase
 import com.regimen.app.data.ScheduleAlarmCoordinator
+import com.regimen.app.data.entity.Habit
 import com.regimen.app.data.entity.MedSchedule
 import com.regimen.app.data.model.TimeBlock
 import java.time.LocalDate
@@ -44,7 +45,7 @@ class AlarmScheduler(
             scheduledFor = triggerMillis,
             nagCount = 0
         )
-        scheduleExact(triggerMillis, pendingIntent)
+        scheduleAlarm(triggerMillis, pendingIntent)
     }
 
     fun scheduleNagAlarm(
@@ -62,7 +63,7 @@ class AlarmScheduler(
             scheduledFor = scheduledFor,
             nagCount = nagNumber
         )
-        scheduleExact(triggerAtMillis, pendingIntent)
+        scheduleAlarm(triggerAtMillis, pendingIntent)
     }
 
     fun scheduleSnoozeAlarm(
@@ -80,7 +81,7 @@ class AlarmScheduler(
             scheduledFor = scheduledFor,
             nagCount = nagCount
         )
-        scheduleExact(triggerAtMillis, pendingIntent)
+        scheduleAlarm(triggerAtMillis, pendingIntent)
     }
 
     fun scheduleSlotNagAlarm(
@@ -101,7 +102,7 @@ class AlarmScheduler(
             scheduledFor = scheduledFor,
             nagCount = nagNumber
         )
-        scheduleExact(triggerAtMillis, pendingIntent)
+        scheduleAlarm(triggerAtMillis, pendingIntent)
     }
 
     fun scheduleSlotSnoozeAlarm(
@@ -123,7 +124,7 @@ class AlarmScheduler(
             nagCount = nagCount,
             snoozeCount = snoozeCount
         )
-        scheduleExact(triggerAtMillis, pendingIntent)
+        scheduleAlarm(triggerAtMillis, pendingIntent)
     }
 
     fun cancelSlotNagsAndSnooze(
@@ -214,18 +215,153 @@ class AlarmScheduler(
         cancelPendingNagsAndSnooze(scheduleId)
     }
 
+    override fun scheduleNextHabitReminder(habit: Habit) {
+        scheduleNextHabitReminder(habit, ZonedDateTime.now())
+    }
+
+    fun scheduleNextHabitReminder(habit: Habit, after: ZonedDateTime) {
+        val triggerMillis = HabitReminderHelper.nextTriggerMillis(habit, after)
+        if (triggerMillis == null) {
+            cancelHabitReminder(habit.id)
+            return
+        }
+        val intent = Intent(context, HabitAlarmReceiver::class.java).apply {
+            action = AlarmConstants.ACTION_HABIT_ALARM
+            putExtra(AlarmConstants.EXTRA_HABIT_ID, habit.id)
+        }
+        val pendingIntent = PendingIntent.getBroadcast(
+            context,
+            AlarmConstants.habitPrimaryRequestCode(habit.id),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        scheduleAlarm(triggerMillis, pendingIntent)
+    }
+
+    fun scheduleHabitSnoozeAlarm(
+        habitId: Long,
+        dateEpochDay: Long,
+        triggerAtMillis: Long,
+        snoozeCount: Int
+    ) {
+        val intent = Intent(context, HabitAlarmReceiver::class.java).apply {
+            action = AlarmConstants.ACTION_HABIT_SNOOZE_ALARM
+            putExtra(AlarmConstants.EXTRA_HABIT_ID, habitId)
+            putExtra(AlarmConstants.EXTRA_DATE_EPOCH_DAY, dateEpochDay)
+            putExtra(AlarmConstants.EXTRA_SNOOZE_COUNT, snoozeCount)
+        }
+        val pendingIntent = PendingIntent.getBroadcast(
+            context,
+            AlarmConstants.habitSnoozeRequestCode(habitId),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        scheduleAlarm(triggerAtMillis, pendingIntent)
+    }
+
+    override fun cancelHabitReminder(habitId: Long) {
+        cancelReceiverPendingIntent(
+            receiverClass = HabitAlarmReceiver::class.java,
+            action = AlarmConstants.ACTION_HABIT_ALARM,
+            requestCode = AlarmConstants.habitPrimaryRequestCode(habitId)
+        )
+        cancelHabitSnoozeAndNotification(habitId)
+    }
+
+    fun cancelHabitSnoozeAndNotification(habitId: Long) {
+        cancelReceiverPendingIntent(
+            receiverClass = HabitAlarmReceiver::class.java,
+            action = AlarmConstants.ACTION_HABIT_SNOOZE_ALARM,
+            requestCode = AlarmConstants.habitSnoozeRequestCode(habitId)
+        )
+        NotificationHelper.dismissHabitNotification(context, habitId)
+    }
+
+    override suspend fun onHabitResolvedForToday(habitId: Long, dateEpochDay: Long) {
+        cancelHabitSnoozeAndNotification(habitId)
+        reminderPreferences.clearHabitSnoozeCount(dateEpochDay, habitId)
+    }
+
+    override suspend fun onMedicationSupplyChanged(
+        database: RegimenDatabase,
+        crossedLowSupplyMedIds: Set<Long>
+    ) {
+        val activeMeds = database.medicationDao().getAll().filter { it.isActive }
+        val previouslyAlerted = reminderPreferences.getAlertedLowSupplyMedIds()
+        val transition = RefillAlertHelper.computeTransition(
+            activeMeds = activeMeds,
+            previouslyAlertedIds = previouslyAlerted,
+            crossedLowSupplyMedIds = crossedLowSupplyMedIds
+        )
+        if (transition.updatedAlertedIds != previouslyAlerted) {
+            reminderPreferences.setAlertedLowSupplyMedIds(transition.updatedAlertedIds)
+        }
+        if (transition.shouldDismiss) {
+            NotificationHelper.dismissLowSupplyAlert(context)
+        } else if (transition.shouldNotify) {
+            NotificationHelper.showLowSupplyAlert(context, transition.totalLowSupplyCount)
+        }
+    }
+
+    fun scheduleMidnightRollover(after: ZonedDateTime = ZonedDateTime.now()) {
+        val nextMidnightMillis = after.toLocalDate()
+            .plusDays(1)
+            .atStartOfDay(after.zone)
+            .plusSeconds(2)
+            .toInstant()
+            .toEpochMilli()
+        val intent = Intent(context, MidnightRolloverReceiver::class.java).apply {
+            action = AlarmConstants.ACTION_MIDNIGHT_ROLLOVER
+        }
+        val pendingIntent = PendingIntent.getBroadcast(
+            context,
+            AlarmConstants.MIDNIGHT_ROLLOVER_REQUEST_CODE,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        try {
+            alarmManager.setAndAllowWhileIdle(
+                AlarmManager.RTC_WAKEUP,
+                nextMidnightMillis,
+                pendingIntent
+            )
+        } catch (_: SecurityException) {
+            // Fail safely if alarm scheduling is restricted.
+        }
+    }
+
     suspend fun rescheduleAllActiveAlarms(database: RegimenDatabase) {
         val activeSchedules = database.medScheduleDao().getActiveSchedules()
         val now = ZonedDateTime.now()
         for (schedule in activeSchedules) {
             scheduleNextPrimaryAlarm(schedule, now)
         }
+        val allHabits = database.habitDao().getAll()
+        for (habit in allHabits) {
+            if (!habit.isArchived && habit.reminderTimeMinutes != null) {
+                scheduleNextHabitReminder(habit, now)
+            } else {
+                cancelHabitReminder(habit.id)
+            }
+        }
+        scheduleMidnightRollover(now)
     }
 
-    private fun scheduleExact(triggerAtMillis: Long, pendingIntent: PendingIntent): Boolean {
-        if (!canScheduleExactAlarms()) return false
+    private fun scheduleAlarm(triggerAtMillis: Long, pendingIntent: PendingIntent): Boolean {
+        if (canScheduleExactAlarms()) {
+            try {
+                alarmManager.setExactAndAllowWhileIdle(
+                    AlarmManager.RTC_WAKEUP,
+                    triggerAtMillis,
+                    pendingIntent
+                )
+                return true
+            } catch (_: SecurityException) {
+                // Fall through to inexact alarm fallback.
+            }
+        }
         return try {
-            alarmManager.setExactAndAllowWhileIdle(
+            alarmManager.setAndAllowWhileIdle(
                 AlarmManager.RTC_WAKEUP,
                 triggerAtMillis,
                 pendingIntent
@@ -237,7 +373,15 @@ class AlarmScheduler(
     }
 
     private fun cancelPendingIntent(action: String, requestCode: Int) {
-        val intent = Intent(context, MedAlarmReceiver::class.java).apply {
+        cancelReceiverPendingIntent(MedAlarmReceiver::class.java, action, requestCode)
+    }
+
+    private fun cancelReceiverPendingIntent(
+        receiverClass: Class<*>,
+        action: String,
+        requestCode: Int
+    ) {
+        val intent = Intent(context, receiverClass).apply {
             this.action = action
         }
         val existing = PendingIntent.getBroadcast(

@@ -17,8 +17,10 @@ class RegimenApplication : Application() {
         super.onCreate()
         container = AppContainer(this)
         NotificationHelper.ensureChannel(this)
+        container.alarmScheduler.scheduleMidnightRollover()
         appScope.launch {
             container.dailyAutoBackupScheduler.syncSchedule()
+            container.healthConnectBackgroundSyncScheduler.syncSchedule()
         }
     }
 }

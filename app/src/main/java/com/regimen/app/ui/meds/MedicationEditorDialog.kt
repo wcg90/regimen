@@ -315,7 +315,8 @@ fun MedicationEditorDialog(
                         isPrn = isPrn,
                         pillCount = (pillCountText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0),
                         refillThreshold = (thresholdText.toDoubleOrNull() ?: 7.0).coerceAtLeast(0.0),
-                        isActive = isActive
+                        isActive = isActive,
+                        createdAt = initialMedication?.createdAt ?: System.currentTimeMillis()
                     )
                     val schedules = if (isPrn) {
                         emptyList()

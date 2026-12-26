@@ -66,6 +66,14 @@
             android:exported="false" />
 
         <receiver
+            android:name=".alarms.HabitAlarmReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".alarms.MidnightRolloverReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".alarms.NotificationActionReceiver"
             android:exported="false" />
 

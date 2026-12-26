@@ -1,5 +1,7 @@
 package com.regimen.app.widget
 
+import android.content.Context
+import android.content.Intent
 import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.dp
@@ -7,8 +9,8 @@ import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
 import androidx.glance.action.Action
-import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
+import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.appWidgetBackground
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.background
@@ -24,6 +26,15 @@ import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import com.regimen.app.MainActivity
+import com.regimen.app.alarms.AlarmConstants
+
+fun openTabAction(context: Context, destinationRoute: String): Action {
+    val intent = Intent(context, MainActivity::class.java).apply {
+        flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        putExtra(AlarmConstants.EXTRA_NAV_DESTINATION, destinationRoute)
+    }
+    return actionStartActivity(intent)
+}
 
 @Composable
 fun GlanceModifier.regimenWidgetSurface(): GlanceModifier {
@@ -106,12 +117,13 @@ fun WidgetActionButton(
 @Composable
 fun WidgetEmptyState(
     title: String,
-    subtitle: String? = null
+    subtitle: String? = null,
+    onClick: Action = actionStartActivity(Intent(androidx.glance.LocalContext.current, MainActivity::class.java))
 ) {
     Column(
         modifier = GlanceModifier
             .fillMaxSize()
-            .clickable(actionStartActivity<MainActivity>()),
+            .clickable(onClick),
         verticalAlignment = Alignment.CenterVertically,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {

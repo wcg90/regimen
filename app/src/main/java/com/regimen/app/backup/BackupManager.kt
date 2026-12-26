@@ -65,6 +65,8 @@ class BackupManager(
 
                 val existingSchedules = database.medScheduleDao().getAll()
                 existingSchedules.forEach { alarmScheduler.cancelAllForSchedule(it.id) }
+                val existingHabits = database.habitDao().getAll()
+                existingHabits.forEach { alarmScheduler.cancelHabitReminder(it.id) }
 
                 database.withTransaction {
                     database.medLogDao().deleteAll()
@@ -90,6 +92,7 @@ class BackupManager(
                     }
                 }
 
+                alarmScheduler.onMedicationSupplyChanged(database, emptySet())
                 alarmScheduler.rescheduleAllActiveAlarms(database)
                 RegimenWidgetUpdater.refreshAll(context)
 

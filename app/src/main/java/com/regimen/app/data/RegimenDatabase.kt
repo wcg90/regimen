@@ -26,7 +26,7 @@ import com.regimen.app.data.entity.Medication
         Habit::class,
         HabitLog::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -107,6 +107,23 @@ abstract class RegimenDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6: Migration = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val nowMillis = System.currentTimeMillis()
+                db.execSQL("ALTER TABLE `medications` ADD COLUMN `createdAt` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    """
+                    UPDATE `medications`
+                    SET `createdAt` = COALESCE(
+                        (SELECT MIN(`scheduledFor`) FROM `med_logs` WHERE `med_logs`.`medId` = `medications`.`id`),
+                        $nowMillis
+                    )
+                    WHERE `createdAt` <= 0
+                    """.trimIndent()
+                )
+            }
+        }
+
         @Volatile
         private var instance: RegimenDatabase? = null
 
@@ -117,7 +134,7 @@ abstract class RegimenDatabase : RoomDatabase() {
                     RegimenDatabase::class.java,
                     "regimen.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .build()
                     .also { instance = it }
             }

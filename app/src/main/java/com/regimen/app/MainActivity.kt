@@ -16,6 +16,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -26,20 +27,27 @@ import com.regimen.app.alarms.NotificationHelper
 import com.regimen.app.healthconnect.HealthConnectPermissions
 import com.regimen.app.ui.habits.HabitsViewModel
 import com.regimen.app.ui.meds.MedsViewModel
+import com.regimen.app.ui.navigation.AppLaunchRequest
 import com.regimen.app.ui.navigation.RegimenApp
+import com.regimen.app.ui.navigation.toAppLaunchRequest
 import com.regimen.app.ui.reports.ReportsViewModel
 import com.regimen.app.ui.theme.RegimenTheme
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+
+    private val launchRequestState = mutableStateOf<AppLaunchRequest?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        launchRequestState.value = intent?.toAppLaunchRequest()
 
         val container = (application as RegimenApplication).container
 
         setContent {
             val themeSettings by container.themePreferences.settings.collectAsStateWithLifecycle()
+            val scope = rememberCoroutineScope()
             val medsViewModel: MedsViewModel = viewModel(factory = MedsViewModel.factory(container))
             val habitsViewModel: HabitsViewModel = viewModel(
                 factory = HabitsViewModel.factory(applicationContext, container)
@@ -65,6 +73,9 @@ class MainActivity : ComponentActivity() {
                 habitsViewModel.refreshHealthConnectStatus()
                 reportsViewModel.refreshPermissions()
                 habitsViewModel.syncNow()
+                scope.launch {
+                    container.healthConnectBackgroundSyncScheduler.syncSchedule()
+                }
             }
 
             LaunchedEffect(Unit) {
@@ -82,8 +93,14 @@ class MainActivity : ComponentActivity() {
                         hasNotificationPermission =
                             NotificationHelper.hasNotificationPermission(this@MainActivity)
                         medsViewModel.refreshPermissionStatus()
+                        medsViewModel.refreshDateIfNeeded()
+                        habitsViewModel.refreshDateIfNeeded()
+                        reportsViewModel.refreshDateIfNeeded()
                         habitsViewModel.refreshHealthConnectStatus()
                         reportsViewModel.refreshPermissions()
+                        scope.launch {
+                            container.healthConnectBackgroundSyncScheduler.syncSchedule()
+                        }
                     }
                 }
                 lifecycleOwner.lifecycle.addObserver(observer)
@@ -101,6 +118,8 @@ class MainActivity : ComponentActivity() {
                     medsViewModel = medsViewModel,
                     habitsViewModel = habitsViewModel,
                     reportsViewModel = reportsViewModel,
+                    launchRequest = launchRequestState.value,
+                    onConsumeLaunchRequest = { launchRequestState.value = null },
                     hasNotificationPermission = hasNotificationPermission,
                     onRequestNotificationPermission = {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -124,6 +143,14 @@ class MainActivity : ComponentActivity() {
                     }
                 )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent.toAppLaunchRequest()?.let { request ->
+            launchRequestState.value = request
         }
     }
 }

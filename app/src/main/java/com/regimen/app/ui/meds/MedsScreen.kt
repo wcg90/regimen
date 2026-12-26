@@ -55,6 +55,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -64,6 +68,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -76,6 +81,7 @@ import com.regimen.app.alarms.ReminderSettings
 import com.regimen.app.data.entity.Medication
 import com.regimen.app.data.model.DaysOfWeekMask
 import com.regimen.app.data.model.TimeBlock
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -89,6 +95,8 @@ fun MedsScreen(
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
 
     var showEditor by remember { mutableStateOf(false) }
     var editingTarget by remember { mutableStateOf<MedicationWithSchedules?>(null) }
@@ -110,6 +118,7 @@ fun MedsScreen(
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {
@@ -241,8 +250,24 @@ fun MedsScreen(
                             blockExpandOverrides[group.timeBlock to isAllResolved] = !isExpanded
                         },
                         onTakeAll = {
+                            val pendingDoses = group.doses.filter { !it.isResolved }
                             blockExpandOverrides.remove(group.timeBlock to true)
                             viewModel.takeAllInBlock(group)
+                            if (pendingDoses.isNotEmpty()) {
+                                val count = pendingDoses.size
+                                val label = if (count == 1) "dose" else "doses"
+                                scope.launch {
+                                    snackbarHostState.currentSnackbarData?.dismiss()
+                                    val result = snackbarHostState.showSnackbar(
+                                        message = "Marked $count ${group.timeBlock.displayName.lowercase()} $label taken",
+                                        actionLabel = "Undo",
+                                        duration = SnackbarDuration.Short
+                                    )
+                                    if (result == SnackbarResult.ActionPerformed) {
+                                        viewModel.clearDoseLogs(pendingDoses)
+                                    }
+                                }
+                            }
                         }
                     )
                 }
@@ -258,8 +283,24 @@ fun MedsScreen(
                                 viewModel.toggleDose(dose)
                             },
                             onSkip = {
+                                val wasTaken = dose.isTaken
                                 blockExpandOverrides.remove(group.timeBlock to true)
                                 viewModel.skipDose(dose)
+                                scope.launch {
+                                    snackbarHostState.currentSnackbarData?.dismiss()
+                                    val result = snackbarHostState.showSnackbar(
+                                        message = "Skipped ${dose.medication.name}",
+                                        actionLabel = "Undo",
+                                        duration = SnackbarDuration.Short
+                                    )
+                                    if (result == SnackbarResult.ActionPerformed) {
+                                        if (wasTaken) {
+                                            viewModel.markDoseTaken(dose)
+                                        } else {
+                                            viewModel.clearDoseLog(dose)
+                                        }
+                                    }
+                                }
                             },
                             onUndo = { viewModel.clearDoseLog(dose) },
                             onRefill = { refillTarget = dose.medication },

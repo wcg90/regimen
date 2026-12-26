@@ -8,10 +8,10 @@ import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
+import androidx.glance.LocalContext
 import androidx.glance.LocalSize
 import androidx.glance.action.ActionParameters
 import androidx.glance.action.actionParametersOf
-import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
@@ -43,6 +43,7 @@ import com.regimen.app.data.model.DaysOfWeekMask
 import com.regimen.app.data.model.MedLogStatus
 import com.regimen.app.data.model.TimeBlock
 import com.regimen.app.ui.meds.MedFormatters
+import com.regimen.app.ui.navigation.RegimenDestination
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
@@ -160,13 +161,17 @@ class MedsWidget : GlanceAppWidget() {
         showSingleCard: Boolean,
         isCompactWidth: Boolean
     ) {
+        val openMedsAction = openTabAction(LocalContext.current, RegimenDestination.MEDS.route)
         if (snapshot.totalTodayCount == 0) {
             Box(
                 modifier = GlanceModifier
                     .regimenWidgetSurface()
                     .padding(14.dp)
             ) {
-                WidgetEmptyState(title = "No doses scheduled today")
+                WidgetEmptyState(
+                    title = "No doses scheduled today",
+                    onClick = openMedsAction
+                )
             }
         } else if (snapshot.pendingGroups.isEmpty()) {
             Box(
@@ -176,7 +181,8 @@ class MedsWidget : GlanceAppWidget() {
             ) {
                 WidgetEmptyState(
                     title = "All caught up",
-                    subtitle = "${snapshot.takenTodayCount}/${snapshot.totalTodayCount} taken today"
+                    subtitle = "${snapshot.takenTodayCount}/${snapshot.totalTodayCount} taken today",
+                    onClick = openMedsAction
                 )
             }
         } else if (showSingleCard) {
@@ -196,7 +202,7 @@ class MedsWidget : GlanceAppWidget() {
                 Row(
                     modifier = GlanceModifier
                         .fillMaxWidth()
-                        .clickable(actionStartActivity<MainActivity>()),
+                        .clickable(openMedsAction),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
@@ -259,6 +265,7 @@ class MedsWidget : GlanceAppWidget() {
                 .cornerRadius(16.dp)
                 .padding(horizontal = 12.dp, vertical = 8.dp)
         }
+        val openMedsAction = openTabAction(LocalContext.current, RegimenDestination.MEDS.route)
         Row(
             modifier = rowModifier,
             verticalAlignment = Alignment.CenterVertically
@@ -266,7 +273,7 @@ class MedsWidget : GlanceAppWidget() {
             Column(
                 modifier = GlanceModifier
                     .defaultWeight()
-                    .clickable(actionStartActivity<MainActivity>())
+                    .clickable(openMedsAction)
             ) {
                 Text(
                     text = "${group.timeBlock.displayName} (${group.pendingCount})",

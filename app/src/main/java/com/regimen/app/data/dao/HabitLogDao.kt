@@ -25,6 +25,9 @@ interface HabitLogDao {
     @Query("SELECT * FROM habit_logs WHERE habitId = :habitId AND dateEpochDay = :dateEpochDay LIMIT 1")
     suspend fun getByHabitAndDate(habitId: Long, dateEpochDay: Long): HabitLog?
 
+    @Query("SELECT * FROM habit_logs WHERE habitId = :habitId AND dateEpochDay BETWEEN :startEpochDay AND :endEpochDay ORDER BY dateEpochDay ASC")
+    suspend fun getLogsForHabitInRange(habitId: Long, startEpochDay: Long, endEpochDay: Long): List<HabitLog>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(log: HabitLog): Long
 

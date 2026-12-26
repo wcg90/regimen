@@ -41,7 +41,8 @@ class BackupPayloadTest {
                     isPrn = false,
                     pillCount = 24.0,
                     refillThreshold = 7.0,
-                    isActive = true
+                    isActive = true,
+                    createdAt = 1_796_900_000_000L
                 ),
                 Medication(
                     id = 2L,
@@ -51,7 +52,8 @@ class BackupPayloadTest {
                     isPrn = true,
                     pillCount = 12.0,
                     refillThreshold = 5.0,
-                    isActive = true
+                    isActive = true,
+                    createdAt = 1_796_950_000_000L
                 )
             ),
             schedules = listOf(
@@ -157,6 +159,7 @@ class BackupPayloadTest {
         val parsed = BackupPayload.fromJson(v1Json)
         assertEquals(1, parsed.schemaVersion)
         assertEquals(1, parsed.medications.size)
+        assertEquals(1_797_000_000_000L, parsed.medications.single().createdAt)
         assertTrue(parsed.habits.isEmpty())
         assertTrue(parsed.habitLogs.isEmpty())
     }
@@ -518,10 +521,16 @@ class BackupPayloadTest {
                 assertTrue(parsed.habitLogs.single().skipped)
             }
 
-            val upgradedToV5 = parsed.copy(schemaVersion = BackupPayload.CURRENT_SCHEMA_VERSION)
-            val reSerialized = BackupPayload.toJson(upgradedToV5)
+            if (expectedVersion == 1) {
+                assertEquals(1_796_400_000_000L, parsed.medications.single().createdAt)
+            }
+            if (expectedVersion == 2) {
+                assertEquals(1_796_600_000_000L, parsed.medications.single().createdAt)
+            }
+            val upgradedToV6 = parsed.copy(schemaVersion = BackupPayload.CURRENT_SCHEMA_VERSION)
+            val reSerialized = BackupPayload.toJson(upgradedToV6)
             val roundTripped = BackupPayload.fromJson(reSerialized)
-            assertEquals(upgradedToV5, roundTripped)
+            assertEquals(upgradedToV6, roundTripped)
         }
     }
 

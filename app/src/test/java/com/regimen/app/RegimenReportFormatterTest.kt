@@ -157,4 +157,96 @@ class RegimenReportFormatterTest {
         val lines = rawCsv.trim().lines()
         assertEquals(1, lines.size)
     }
+
+    @Test
+    fun backdatedScheduledMedLogUsesScheduledForDateAndHabitExportsIncludeSkipped() {
+        val today = LocalDate.of(2026, 12, 13)
+        val twoDaysAgo = today.minusDays(2)
+        val tenDaysAgo = today.minusDays(10)
+        val med = Medication(
+            id = 1L,
+            name = "Aspirin",
+            currentDosage = "81",
+            unit = "mg",
+            createdAt = tenDaysAgo.atStartOfDay(utc).toInstant().toEpochMilli()
+        )
+        val schedule = MedSchedule(10L, 1L, TimeBlock.MORNING, 480, DaysOfWeekMask.ALL_DAYS)
+        val loggedTodayTs = today.atTime(19, 0).atZone(utc).toInstant().toEpochMilli()
+        val inWindowBackdated = MedLog(
+            id = 1L,
+            medId = 1L,
+            scheduleId = 10L,
+            scheduledFor = twoDaysAgo.atTime(8, 0).atZone(utc).toInstant().toEpochMilli(),
+            loggedAt = loggedTodayTs,
+            status = MedLogStatus.TAKEN,
+            dosageSnapshot = "81 mg",
+            quantityTaken = 1.0
+        )
+        val outsideWindowBackdated = MedLog(
+            id = 2L,
+            medId = 1L,
+            scheduleId = 10L,
+            scheduledFor = tenDaysAgo.atTime(8, 0).atZone(utc).toInstant().toEpochMilli(),
+            loggedAt = loggedTodayTs,
+            status = MedLogStatus.TAKEN,
+            dosageSnapshot = "81 mg",
+            quantityTaken = 1.0
+        )
+        val habit = Habit(
+            id = 2L,
+            name = "Stretch",
+            type = HabitType.YES_NO,
+            frequencyType = HabitFrequencyType.DAILY,
+            createdAt = twoDaysAgo.atStartOfDay(utc).toInstant().toEpochMilli()
+        )
+        val skippedHabitLog = HabitLog(
+            id = 20L,
+            habitId = 2L,
+            dateEpochDay = twoDaysAgo.toEpochDay(),
+            value = 0.0,
+            completed = false,
+            skipped = true,
+            source = HabitLogSource.MANUAL,
+            updatedAt = loggedTodayTs
+        )
+
+        val report = ComplianceReportCalculator.calculate(
+            window = ReportWindow.DAYS_7,
+            medications = listOf(med),
+            schedules = listOf(schedule),
+            medLogs = listOf(inWindowBackdated, outsideWindowBackdated),
+            habits = listOf(habit),
+            habitLogs = listOf(skippedHabitLog),
+            today = today,
+            zoneId = utc
+        )
+
+        val gemini = RegimenReportFormatter.formatGeminiPayload(
+            report = report,
+            medications = listOf(med),
+            schedules = listOf(schedule),
+            medLogs = listOf(inWindowBackdated, outsideWindowBackdated),
+            habits = listOf(habit),
+            habitLogs = listOf(skippedHabitLog),
+            zoneId = utc
+        )
+        assertTrue(gemini.contains("2026-12-11,2026-12-13T19:00:00Z,Aspirin,81 mg,MORNING,TAKEN"))
+        assertTrue(!gemini.contains("2026-12-03,"))
+        assertTrue(gemini.contains("habit_name,completed,target,skipped,completion_pct,current_streak,hc_linked"))
+        assertTrue(gemini.contains("date,habit_name,completed,skipped,value,source"))
+        assertTrue(gemini.contains("2026-12-11,Stretch,false,true,0,MANUAL"))
+
+        val rawCsv = RegimenReportFormatter.formatRawCsv(
+            report = report,
+            medications = listOf(med),
+            schedules = listOf(schedule),
+            medLogs = listOf(inWindowBackdated, outsideWindowBackdated),
+            habits = listOf(habit),
+            habitLogs = listOf(skippedHabitLog),
+            zoneId = utc
+        )
+        assertTrue(rawCsv.contains("MEDICATION,2026-12-11,2026-12-13T19:00:00Z,Aspirin"))
+        assertTrue(!rawCsv.contains("MEDICATION,2026-12-03"))
+        assertTrue(rawCsv.contains("HABIT,2026-12-11,2026-12-13T19:00:00Z,Stretch,,DAILY,SKIPPED"))
+    }
 }

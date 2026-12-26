@@ -8,9 +8,9 @@ import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
+import androidx.glance.LocalContext
 import androidx.glance.LocalSize
 import androidx.glance.action.actionParametersOf
-import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
@@ -38,6 +38,7 @@ import com.regimen.app.MainActivity
 import com.regimen.app.RegimenApplication
 import com.regimen.app.data.model.HabitType
 import com.regimen.app.ui.meds.MedFormatters
+import com.regimen.app.ui.navigation.RegimenDestination
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.DayOfWeek
@@ -119,6 +120,7 @@ class NextUpWidget : GlanceAppWidget() {
         isCompactWidth: Boolean
     ) {
         if (queue.isEmpty()) {
+            val openMedsAction = openTabAction(LocalContext.current, RegimenDestination.MEDS.route)
             Box(
                 modifier = GlanceModifier
                     .regimenWidgetSurface()
@@ -126,7 +128,8 @@ class NextUpWidget : GlanceAppWidget() {
             ) {
                 WidgetEmptyState(
                     title = "All caught up",
-                    subtitle = "No meds or habits due"
+                    subtitle = "No meds or habits due",
+                    onClick = openMedsAction
                 )
             }
         } else if (showSingleCard) {
@@ -184,6 +187,11 @@ class NextUpWidget : GlanceAppWidget() {
                 .cornerRadius(16.dp)
                 .padding(horizontal = 12.dp, vertical = 8.dp)
         }
+        val targetRoute = when (item) {
+            is NextUpItem.MedGroup -> RegimenDestination.MEDS.route
+            is NextUpItem.HabitTask -> RegimenDestination.HABITS.route
+        }
+        val openItemAction = openTabAction(LocalContext.current, targetRoute)
         Row(
             modifier = rowModifier,
             verticalAlignment = Alignment.CenterVertically
@@ -191,7 +199,7 @@ class NextUpWidget : GlanceAppWidget() {
             Column(
                 modifier = GlanceModifier
                     .defaultWeight()
-                    .clickable(actionStartActivity<MainActivity>())
+                    .clickable(openItemAction)
             ) {
                 val title = when (item) {
                     is NextUpItem.MedGroup -> "${item.timeBlock.displayName} Meds (${item.pendingCount})"

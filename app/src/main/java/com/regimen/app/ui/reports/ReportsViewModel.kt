@@ -37,8 +37,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -92,8 +94,9 @@ class ReportsViewModel(
     private val busyState = MutableStateFlow(false)
     private val autoBackupRunningState = MutableStateFlow(false)
     private val statusState = MutableStateFlow<String?>(null)
+    private val resumeDateState = MutableStateFlow(LocalDate.now())
 
-    private val currentDateFlow = flow {
+    private val midnightTickFlow = flow {
         while (true) {
             val today = LocalDate.now()
             emit(today)
@@ -102,6 +105,11 @@ class ReportsViewModel(
             val waitMillis = (nextMidnight - System.currentTimeMillis() + 500L).coerceAtLeast(1_000L)
             delay(waitMillis)
         }
+    }
+    private val currentDateFlow = merge(midnightTickFlow, resumeDateState).distinctUntilChanged()
+
+    fun refreshDateIfNeeded() {
+        resumeDateState.value = LocalDate.now()
     }
 
     private val hcFlagsFlow = combine(

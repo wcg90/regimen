@@ -45,7 +45,8 @@ data class HabitComplianceSummary(
     val completionPercent: Int,
     val currentStreak: Int,
     val isWeeklyTarget: Boolean,
-    val isHealthConnectLinked: Boolean
+    val isHealthConnectLinked: Boolean,
+    val skippedCount: Int = 0
 )
 
 data class ComplianceReport(
@@ -87,6 +88,15 @@ object ComplianceReportCalculator {
                 val date = Instant.ofEpochMilli(log.scheduledFor).atZone(zoneId).toLocalDate()
                 log.scheduleId!! to date
             }
+        val earliestScheduledDateByMed = HashMap<Long, LocalDate>()
+        for (log in medLogs) {
+            if (log.scheduleId == null) continue
+            val date = Instant.ofEpochMilli(log.scheduledFor).atZone(zoneId).toLocalDate()
+            val existing = earliestScheduledDateByMed[log.medId]
+            if (existing == null || date.isBefore(existing)) {
+                earliestScheduledDateByMed[log.medId] = date
+            }
+        }
 
         val activeScheduledMeds = medications
             .filter { it.isActive && !it.isPrn }
@@ -97,13 +107,29 @@ object ComplianceReportCalculator {
 
         val medSummaries = activeScheduledMeds.map { med ->
             val medSchedules = schedulesByMed[med.id].orEmpty()
+            val earliestLog = earliestScheduledDateByMed[med.id]
+            val effectiveCreated = if (med.createdAt > 0L) {
+                val createdDate = Instant.ofEpochMilli(med.createdAt).atZone(zoneId).toLocalDate()
+                if (createdDate.isAfter(today)) today else createdDate
+            } else {
+                null
+            }
+            val medStartDate = when {
+                earliestLog != null && effectiveCreated != null -> minOf(effectiveCreated, earliestLog)
+                earliestLog != null -> earliestLog
+                effectiveCreated != null -> effectiveCreated
+                else -> startDate
+            }
+            val effectiveMedStart = maxOf(startDate, medStartDate)
+            val medDates = datesBetween(effectiveMedStart, today)
+
             var taken = 0
             var skipped = 0
             var missed = 0
             var expected = 0
 
             for (schedule in medSchedules) {
-                for (date in windowDates) {
+                for (date in medDates) {
                     if (!DaysOfWeekMask.contains(schedule.daysOfWeekMask, date.dayOfWeek)) {
                         continue
                     }
@@ -181,6 +207,20 @@ object ComplianceReportCalculator {
                 .filter { it.completed }
                 .map { LocalDate.ofEpochDay(it.dateEpochDay) }
                 .toSet()
+            val skippedDates = logs
+                .filter { it.skipped && !it.completed }
+                .map { LocalDate.ofEpochDay(it.dateEpochDay) }
+                .toSet()
+
+            val skippedCount = when (habit.frequencyType) {
+                HabitFrequencyType.WEEKDAYS -> habitDates.count {
+                    it.dayOfWeek != DayOfWeek.SATURDAY &&
+                        it.dayOfWeek != DayOfWeek.SUNDAY &&
+                        it in skippedDates
+                }
+                HabitFrequencyType.DAILY, HabitFrequencyType.X_PER_WEEK ->
+                    habitDates.count { it in skippedDates }
+            }
 
             val (completed, target) = when (habit.frequencyType) {
                 HabitFrequencyType.DAILY -> {
@@ -226,7 +266,8 @@ object ComplianceReportCalculator {
                 completionPercent = pct,
                 currentStreak = stats.currentStreak,
                 isWeeklyTarget = habit.frequencyType == HabitFrequencyType.X_PER_WEEK,
-                isHealthConnectLinked = habit.healthConnectMetric != HealthConnectMetric.NONE
+                isHealthConnectLinked = habit.healthConnectMetric != HealthConnectMetric.NONE,
+                skippedCount = skippedCount
             )
         }
 

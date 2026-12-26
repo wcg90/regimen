@@ -34,6 +34,9 @@ interface MedicationDao {
     @Query("UPDATE medications SET pillCount = :pillCount WHERE id = :id")
     suspend fun updatePillCount(id: Long, pillCount: Double)
 
+    @Query("UPDATE medications SET createdAt = :createdAt WHERE id = :id AND createdAt > :createdAt")
+    suspend fun updateCreatedAtIfEarlier(id: Long, createdAt: Long)
+
     @Query("DELETE FROM medications WHERE id = :id")
     suspend fun deleteById(id: Long)
 

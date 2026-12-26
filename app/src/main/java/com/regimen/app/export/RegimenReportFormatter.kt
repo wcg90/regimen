@@ -45,10 +45,13 @@ object RegimenReportFormatter {
 
         val windowMedLogs = medLogs
             .filter { log ->
-                val date = Instant.ofEpochMilli(log.loggedAt).atZone(zoneId).toLocalDate()
+                val effectiveMillis = if (log.scheduleId != null) log.scheduledFor else log.loggedAt
+                val date = Instant.ofEpochMilli(effectiveMillis).atZone(zoneId).toLocalDate()
                 !date.isBefore(report.startDate) && !date.isAfter(report.endDate)
             }
-            .sortedBy { it.loggedAt }
+            .sortedWith(
+                compareBy<MedLog>({ if (it.scheduleId != null) it.scheduledFor else it.loggedAt }, { it.loggedAt })
+            )
 
         val windowHabitLogs = habitLogs
             .filter { log ->
@@ -95,10 +98,12 @@ object RegimenReportFormatter {
                 val medName = medById[log.medId]?.name ?: "Med#${log.medId}"
                 val schedule = log.scheduleId?.let { scheduleById[it] }
                 val block = schedule?.timeBlock?.name ?: "PRN"
+                val effectiveMillis = if (log.scheduleId != null) log.scheduledFor else log.loggedAt
+                val effectiveDate = Instant.ofEpochMilli(effectiveMillis).atZone(zoneId).toLocalDate()
                 val loggedZdt = Instant.ofEpochMilli(log.loggedAt).atZone(zoneId)
                 appendLine(
                     listOf(
-                        loggedZdt.toLocalDate().format(isoDateFormatter),
+                        effectiveDate.format(isoDateFormatter),
                         csvEscape(loggedZdt.format(isoTimestampFormatter)),
                         csvEscape(medName),
                         csvEscape(log.dosageSnapshot),
@@ -112,13 +117,14 @@ object RegimenReportFormatter {
             appendLine()
 
             appendLine("HABIT_SUMMARY_CSV")
-            appendLine("habit_name,completed,target,completion_pct,current_streak,hc_linked")
+            appendLine("habit_name,completed,target,skipped,completion_pct,current_streak,hc_linked")
             for (habit in report.habitSummaries) {
                 appendLine(
                     listOf(
                         csvEscape(habit.name),
                         habit.completedCount.toString(),
                         habit.targetCount.toString(),
+                        habit.skippedCount.toString(),
                         habit.completionPercent.toString(),
                         habit.currentStreak.toString(),
                         habit.isHealthConnectLinked.toString()
@@ -128,7 +134,7 @@ object RegimenReportFormatter {
             appendLine()
 
             appendLine("DAILY_HABIT_LOGS_CSV")
-            appendLine("date,habit_name,completed,value,source")
+            appendLine("date,habit_name,completed,skipped,value,source")
             for (log in windowHabitLogs) {
                 val habitName = habitById[log.habitId]?.name ?: "Habit#${log.habitId}"
                 val dateStr = LocalDate.ofEpochDay(log.dateEpochDay).format(isoDateFormatter)
@@ -137,6 +143,7 @@ object RegimenReportFormatter {
                         dateStr,
                         csvEscape(habitName),
                         log.completed.toString(),
+                        log.skipped.toString(),
                         formatNum(log.value),
                         log.source.name
                     ).joinToString(",")
@@ -166,8 +173,9 @@ object RegimenReportFormatter {
         val rows = mutableListOf<RawCsvRow>()
 
         for (log in medLogs) {
+            val effectiveMillis = if (log.scheduleId != null) log.scheduledFor else log.loggedAt
             val loggedZdt = Instant.ofEpochMilli(log.loggedAt).atZone(zoneId)
-            val date = loggedZdt.toLocalDate()
+            val date = Instant.ofEpochMilli(effectiveMillis).atZone(zoneId).toLocalDate()
             if (date.isBefore(report.startDate) || date.isAfter(report.endDate)) continue
 
             val medName = medById[log.medId]?.name ?: "Med#${log.medId}"
@@ -184,7 +192,7 @@ object RegimenReportFormatter {
                 formatNum(log.quantityTaken),
                 if (log.scheduleId == null) "PRN" else "SCHEDULED"
             ).joinToString(",")
-            rows.add(RawCsvRow(log.loggedAt, line))
+            rows.add(RawCsvRow(effectiveMillis, line))
         }
 
         for (log in habitLogs) {
@@ -195,7 +203,11 @@ object RegimenReportFormatter {
             val habitName = habit?.name ?: "Habit#${log.habitId}"
             val unit = habit?.unit.orEmpty()
             val updatedZdt = Instant.ofEpochMilli(log.updatedAt).atZone(zoneId)
-            val status = if (log.completed) "COMPLETED" else "INCOMPLETE"
+            val status = when {
+                log.completed -> "COMPLETED"
+                log.skipped -> "SKIPPED"
+                else -> "INCOMPLETE"
+            }
             val line = listOf(
                 "HABIT",
                 date.format(isoDateFormatter),
