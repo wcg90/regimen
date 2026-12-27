@@ -306,6 +306,9 @@ fun HabitsScreen(
         HabitEditorDialog(
             initialHabit = editingHabit,
             reminderSettings = reminderSettings,
+            onLoadHealthConnectSources = { metric ->
+                viewModel.discoverHealthConnectSources(metric)
+            },
             onDismiss = { showEditor = false },
             onSave = { habit ->
                 viewModel.saveHabit(habit)
@@ -356,6 +359,10 @@ fun HabitsScreen(
             onDelete = {
                 detailHabitId = null
                 viewModel.deleteHabit(item.habit.id)
+            },
+            isSyncingHealthConnect = state.isSyncingHealthConnect,
+            onResyncHealthConnect = {
+                viewModel.resyncHabit(item.habit.id)
             },
             onManageHealthConnectPermissions = onRequestHealthConnectPermissions
         )

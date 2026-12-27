@@ -24,7 +24,8 @@ data class SyncResult(
     val succeededHabitIds: Set<Long> = emptySet(),
     val skippedHabitIds: Set<Long> = emptySet(),
     val errors: Map<Long, HabitSyncIssue> = emptyMap(),
-    val logsSynced: Int = 0
+    val logsSynced: Int = 0,
+    val logsRemoved: Int = 0
 ) {
     val succeededCount: Int get() = succeededHabitIds.size
     val skippedCount: Int get() = skippedHabitIds.size
@@ -51,6 +52,7 @@ object HealthConnectSyncCoordinator {
         metricErrors: Map<HealthConnectMetric, Throwable>,
         evaluateDay: (Habit, Long) -> HcDailyEvaluation?,
         applyEvaluation: suspend (HcDailyEvaluation) -> Boolean,
+        removeStaleLog: (suspend (habitId: Long, dateEpochDay: Long) -> Boolean)? = null,
         classifyError: (HealthConnectMetric, Throwable) -> Pair<HabitSyncIssueKind, String> = ::defaultClassifyError,
         nowMillis: Long = System.currentTimeMillis()
     ): HabitSyncBatchOutcome {
@@ -60,6 +62,7 @@ object HealthConnectSyncCoordinator {
         val updatedHabitIds = mutableSetOf<Long>()
         val earliestDateByHabit = mutableMapOf<Long, LocalDate>()
         var syncedCount = 0
+        var removedCount = 0
 
         for (habit in habits) {
             val metric = habit.healthConnectMetric
@@ -83,6 +86,7 @@ object HealthConnectSyncCoordinator {
             }
 
             var habitLogsSynced = 0
+            var habitLogsRemoved = 0
             var habitEarliest: LocalDate? = null
 
             val evalResult = runCatching {
@@ -90,11 +94,15 @@ object HealthConnectSyncCoordinator {
                 while (!cursor.isAfter(endDate)) {
                     val epochDay = cursor.toEpochDay()
                     val evaluation = evaluateDay(habit, epochDay)
-                    if (evaluation != null && applyEvaluation(evaluation)) {
-                        habitLogsSynced++
-                        if (habitEarliest == null || cursor.isBefore(habitEarliest)) {
-                            habitEarliest = cursor
+                    if (evaluation != null) {
+                        if (applyEvaluation(evaluation)) {
+                            habitLogsSynced++
+                            if (habitEarliest == null || cursor.isBefore(habitEarliest)) {
+                                habitEarliest = cursor
+                            }
                         }
+                    } else if (removeStaleLog != null && removeStaleLog(habit.id, epochDay)) {
+                        habitLogsRemoved++
                     }
                     cursor = cursor.plusDays(1)
                 }
@@ -103,8 +111,9 @@ object HealthConnectSyncCoordinator {
             evalResult.fold(
                 onSuccess = {
                     succeededHabitIds.add(habit.id)
-                    if (habitLogsSynced > 0) {
+                    if (habitLogsSynced > 0 || habitLogsRemoved > 0) {
                         syncedCount += habitLogsSynced
+                        removedCount += habitLogsRemoved
                         updatedHabitIds.add(habit.id)
                         habitEarliest?.let { earliestDateByHabit[habit.id] = it }
                     }
@@ -129,7 +138,8 @@ object HealthConnectSyncCoordinator {
                 succeededHabitIds = succeededHabitIds,
                 skippedHabitIds = skippedHabitIds,
                 errors = errors,
-                logsSynced = syncedCount
+                logsSynced = syncedCount,
+                logsRemoved = removedCount
             ),
             updatedHabitIds = updatedHabitIds,
             earliestSyncedDateByHabit = earliestDateByHabit

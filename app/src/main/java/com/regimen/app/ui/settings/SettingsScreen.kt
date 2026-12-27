@@ -477,7 +477,7 @@ fun SettingsScreen(
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Backfill History")
+                                    Text("Backfill / Re-sync")
                                 }
                                 OutlinedButton(
                                     onClick = { HealthConnectPermissions.openManagePermissions(context) },
@@ -856,14 +856,14 @@ private fun BackfillRangePickerDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Backfill Health Connect History") },
+        title = { Text("Backfill / Re-sync Health Connect") },
         text = {
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "Import past Health Connect data (Mindfulness, Workouts, Sleep, Nutrition, Activity, and Vitals) into linked habits without overwriting any manual logs.",
+                    text = "Import past Health Connect data and re-evaluate linked habits under each habit's selected source filter. Stale Health Connect logs that no longer qualify are removed without touching manual logs.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

@@ -33,6 +33,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -50,6 +51,8 @@ import com.regimen.app.data.model.HealthConnectMetric
 import com.regimen.app.data.model.NutritionSubtype
 import com.regimen.app.data.model.TimeBlock
 import com.regimen.app.data.model.WorkoutSubtype
+import com.regimen.app.healthconnect.HealthConnectEvaluator
+import com.regimen.app.healthconnect.HealthConnectSourceOption
 import com.regimen.app.ui.meds.KeepStyleTimeSelector
 import com.regimen.app.ui.meds.MedFormatters
 
@@ -58,6 +61,7 @@ import com.regimen.app.ui.meds.MedFormatters
 fun HabitEditorDialog(
     initialHabit: Habit?,
     reminderSettings: ReminderSettings = ReminderSettings(),
+    onLoadHealthConnectSources: (suspend (HealthConnectMetric) -> List<HealthConnectSourceOption>)? = null,
     onDismiss: () -> Unit,
     onSave: (Habit) -> Unit
 ) {
@@ -96,11 +100,29 @@ fun HabitEditorDialog(
     var healthConnectSubtype by remember {
         mutableStateOf(initialHabit?.healthConnectSubtype)
     }
+    var healthConnectSourcePackage by remember {
+        mutableStateOf(initialHabit?.healthConnectSourcePackage)
+    }
+    var discoveredSources by remember { mutableStateOf<List<HealthConnectSourceOption>>(emptyList()) }
+    var isLoadingSources by remember { mutableStateOf(false) }
     var showMetricMenu by remember { mutableStateOf(false) }
     var showSubtypeMenu by remember { mutableStateOf(false) }
+    var showSourceMenu by remember { mutableStateOf(false) }
+    var showManualSourceDialog by remember { mutableStateOf(false) }
     var reminderTimeMinutes by remember { mutableStateOf(initialHabit?.reminderTimeMinutes) }
     var showTimePicker by remember { mutableStateOf(false) }
     var nameError by remember { mutableStateOf(false) }
+
+    LaunchedEffect(healthConnectMetric, onLoadHealthConnectSources) {
+        if (healthConnectMetric == HealthConnectMetric.NONE || onLoadHealthConnectSources == null) {
+            discoveredSources = emptyList()
+            isLoadingSources = false
+        } else {
+            isLoadingSources = true
+            discoveredSources = onLoadHealthConnectSources(healthConnectMetric)
+            isLoadingSources = false
+        }
+    }
 
     val availableMetrics = remember(initialHabit?.healthConnectMetric) {
         HealthConnectMetric.entries.filter { metric ->
@@ -278,7 +300,11 @@ fun HabitEditorDialog(
                                 } else null,
                                 onClick = {
                                     showMetricMenu = false
+                                    val previousMetric = healthConnectMetric
                                     healthConnectMetric = metric
+                                    if (previousMetric != metric) {
+                                        healthConnectSourcePackage = null
+                                    }
                                     val nextSubtype = when (metric) {
                                         HealthConnectMetric.WORKOUT ->
                                             WorkoutSubtype.fromRaw(healthConnectSubtype).name
@@ -373,6 +399,108 @@ fun HabitEditorDialog(
                             }
                         }
                     }
+                }
+
+                if (healthConnectMetric != HealthConnectMetric.NONE) {
+                    val selectedOption = discoveredSources.firstOrNull {
+                        it.packageName == healthConnectSourcePackage
+                    }
+                    val selectedSourceLabel = when {
+                        healthConnectSourcePackage == null -> "All sources"
+                        selectedOption != null -> selectedOption.displayName
+                        else -> HealthConnectEvaluator.resolveSourceDisplayName(healthConnectSourcePackage!!)
+                    }
+                    Text(
+                        text = "Health Connect source",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = { showSourceMenu = true },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = if (isLoadingSources && discoveredSources.isEmpty()) {
+                                    "$selectedSourceLabel (checking…)"
+                                } else {
+                                    selectedSourceLabel
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            Icon(Icons.Rounded.ArrowDropDown, contentDescription = null)
+                        }
+                        DropdownMenu(
+                            expanded = showSourceMenu,
+                            onDismissRequest = { showSourceMenu = false },
+                            modifier = Modifier.heightIn(max = 320.dp)
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("All sources (default)") },
+                                trailingIcon = if (healthConnectSourcePackage == null) {
+                                    { Icon(Icons.Rounded.Check, contentDescription = null) }
+                                } else null,
+                                onClick = {
+                                    showSourceMenu = false
+                                    healthConnectSourcePackage = null
+                                }
+                            )
+                            discoveredSources.forEach { option ->
+                                val countLabel = option.recordCount?.let { count ->
+                                    " • $count record${if (count == 1) "" else "s"}"
+                                }.orEmpty()
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text(option.displayName)
+                                            Text(
+                                                text = "${option.packageName}$countLabel",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    },
+                                    trailingIcon = if (healthConnectSourcePackage == option.packageName) {
+                                        { Icon(Icons.Rounded.Check, contentDescription = null) }
+                                    } else null,
+                                    onClick = {
+                                        showSourceMenu = false
+                                        healthConnectSourcePackage = option.packageName
+                                    }
+                                )
+                            }
+                            if (healthConnectSourcePackage != null && selectedOption == null) {
+                                val pkg = healthConnectSourcePackage!!
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text(HealthConnectEvaluator.resolveSourceDisplayName(pkg))
+                                            Text(
+                                                text = pkg,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    },
+                                    trailingIcon = { Icon(Icons.Rounded.Check, contentDescription = null) },
+                                    onClick = { showSourceMenu = false }
+                                )
+                            }
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text("Enter package name…") },
+                                onClick = {
+                                    showSourceMenu = false
+                                    showManualSourceDialog = true
+                                }
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Choose your primary app (e.g., Fitbit) to ignore echoed or stale records from secondary apps. Changing source re-syncs Health Connect logs.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
 
                 HorizontalDivider()
@@ -471,6 +599,11 @@ fun HabitEditorDialog(
                             comparisonMode
                         } else {
                             HabitComparisonMode.AT_LEAST
+                        },
+                        healthConnectSourcePackage = if (healthConnectMetric == HealthConnectMetric.NONE) {
+                            null
+                        } else {
+                            HealthConnectEvaluator.normalizeSourcePackage(healthConnectSourcePackage)
                         }
                     )
                     onSave(habit)
@@ -509,6 +642,48 @@ fun HabitEditorDialog(
             },
             dismissButton = {
                 TextButton(onClick = { showTimePicker = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (showManualSourceDialog) {
+        var packageText by remember(healthConnectSourcePackage) {
+            mutableStateOf(healthConnectSourcePackage.orEmpty())
+        }
+        AlertDialog(
+            onDismissRequest = { showManualSourceDialog = false },
+            title = { Text("Source Package Name") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Enter the Android package name writing records to Health Connect (for example, com.fitbit.FitbitMobile). Leave blank to allow all sources.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = packageText,
+                        onValueChange = { packageText = it },
+                        label = { Text("Package name") },
+                        placeholder = { Text("com.fitbit.FitbitMobile") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        healthConnectSourcePackage = HealthConnectEvaluator.normalizeSourcePackage(packageText)
+                        showManualSourceDialog = false
+                    }
+                ) {
+                    Text("Apply")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showManualSourceDialog = false }) {
                     Text("Cancel")
                 }
             }

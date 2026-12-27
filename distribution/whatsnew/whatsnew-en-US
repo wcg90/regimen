@@ -1,0 +1,3 @@
+- Adds per-habit Health Connect source filtering so echoed or stale weight records from secondary apps no longer trigger false completions.
+- Cleans up stale Health Connect habit logs on re-sync while preserving manually logged completions.
+- Saves Health Connect source preferences in backups.

@@ -23,5 +23,6 @@ data class Habit(
     val createdAt: Long = System.currentTimeMillis(),
     val reminderTimeMinutes: Int? = null,
     val healthConnectSubtype: String? = null,
-    val comparisonMode: HabitComparisonMode = HabitComparisonMode.AT_LEAST
+    val comparisonMode: HabitComparisonMode = HabitComparisonMode.AT_LEAST,
+    val healthConnectSourcePackage: String? = null
 )

@@ -548,4 +548,211 @@ class HealthConnectEvaluatorTest {
         assertEquals(95.0, glucoseEval.value, 0.01)
         assertTrue(glucoseEval.completed)
     }
+
+    @Test
+    fun weightSourceFilteringExcludesEchoedAndStaleSecondaryRecords() {
+        val fitbitPkg = "com.fitbit.FitbitMobile"
+        val secondaryPkg = "com.example.echoapp"
+        val dayD = date
+        val dayD1 = date.plusDays(1)
+        val dayD5 = date.plusDays(5)
+
+        val weighInHabit = Habit(
+            id = 7L,
+            name = "Weigh in",
+            type = HabitType.YES_NO,
+            healthConnectMetric = HealthConnectMetric.WEIGHT,
+            healthConnectSourcePackage = fitbitPkg
+        )
+        val numericWeightHabit = Habit(
+            id = 8L,
+            name = "Morning Weight",
+            type = HabitType.NUMERIC,
+            targetValue = 110.0,
+            unit = "kg",
+            healthConnectMetric = HealthConnectMetric.WEIGHT,
+            healthConnectSourcePackage = fitbitPkg,
+            comparisonMode = HabitComparisonMode.AT_MOST
+        )
+
+        val dailyData = HealthConnectDailyData(
+            weightRecordsByDate = mapOf(
+                dayD.toEpochDay() to listOf(
+                    WeightRecordSample(timeMillis = 1_000L, grams = 102_500.0, sourcePackage = fitbitPkg),
+                    WeightRecordSample(timeMillis = 2_000L, grams = 104_700.0, sourcePackage = secondaryPkg)
+                ),
+                dayD1.toEpochDay() to listOf(
+                    WeightRecordSample(timeMillis = 3_000L, grams = 104_700.0, sourcePackage = secondaryPkg)
+                ),
+                dayD5.toEpochDay() to listOf(
+                    WeightRecordSample(timeMillis = 4_000L, grams = 104_700.0, sourcePackage = secondaryPkg)
+                )
+            )
+        )
+
+        // Day D counts the legitimate Fitbit reading even though the secondary app wrote a later stale timestamp.
+        val dayDEval = HealthConnectEvaluator.evaluate(weighInHabit, dayD.toEpochDay(), dailyData)
+        assertNotNull(dayDEval)
+        assertTrue(dayDEval!!.completed)
+
+        val dayDNumeric = HealthConnectEvaluator.evaluate(numericWeightHabit, dayD.toEpochDay(), dailyData)
+        assertNotNull(dayDNumeric)
+        assertEquals(102.5, dayDNumeric!!.value, 0.01)
+        assertTrue(dayDNumeric.completed)
+
+        // Echoed/carried-forward records on Day D+1 and Day D+5 are excluded.
+        assertNull(HealthConnectEvaluator.evaluate(weighInHabit, dayD1.toEpochDay(), dailyData))
+        assertNull(HealthConnectEvaluator.evaluate(weighInHabit, dayD5.toEpochDay(), dailyData))
+
+        // With no source filter ("All sources"), secondary records are still accepted.
+        val unfilteredHabit = weighInHabit.copy(healthConnectSourcePackage = null)
+        assertNotNull(HealthConnectEvaluator.evaluate(unfilteredHabit, dayD1.toEpochDay(), dailyData))
+
+        // evaluateForHabit preserves sourcePackage attribution on HcWeightSample.
+        val legacyWrapperEval = HealthConnectEvaluator.evaluateForHabit(
+            habit = weighInHabit,
+            date = dayD1,
+            weights = listOf(HcWeightSample(dayD1, 5_000L, 104_700.0, sourcePackage = secondaryPkg)),
+            steps = emptyList(),
+            walks = emptyList()
+        )
+        assertNull(legacyWrapperEval)
+
+        // Fail closed if a source filter is configured and only unattributed legacy pairs are available.
+        val unattributedData = HealthConnectDailyData(
+            weightSamplesByDate = mapOf(dayD.toEpochDay() to listOf(1_000L to 104_700.0))
+        )
+        assertNull(HealthConnectEvaluator.evaluate(weighInHabit, dayD.toEpochDay(), unattributedData))
+        assertNotNull(HealthConnectEvaluator.evaluate(unfilteredHabit, dayD.toEpochDay(), unattributedData))
+    }
+
+    @Test
+    fun workoutSourceFilteringMatchesConfiguredPackageOnly() {
+        val epochDay = date.toEpochDay()
+        val data = HealthConnectDailyData(
+            exerciseSessionsByDate = mapOf(
+                epochDay to listOf(
+                    ExerciseSessionSample(
+                        subtypes = setOf(WorkoutSubtype.RUNNING),
+                        durationMinutes = 30.0,
+                        sourcePackage = "com.fitbit.FitbitMobile"
+                    ),
+                    ExerciseSessionSample(
+                        subtypes = setOf(WorkoutSubtype.RUNNING),
+                        durationMinutes = 45.0,
+                        sourcePackage = "com.strava"
+                    )
+                )
+            )
+        )
+
+        val fitbitRun = Habit(
+            id = 40L,
+            name = "Run",
+            type = HabitType.NUMERIC,
+            targetValue = 30.0,
+            unit = "min",
+            healthConnectMetric = HealthConnectMetric.WORKOUT,
+            healthConnectSubtype = WorkoutSubtype.RUNNING.name,
+            healthConnectSourcePackage = "com.fitbit.FitbitMobile"
+        )
+        val filtered = HealthConnectEvaluator.evaluate(fitbitRun, epochDay, data)
+        assertNotNull(filtered)
+        assertEquals(30.0, filtered!!.value, 0.01)
+
+        val unfiltered = HealthConnectEvaluator.evaluate(
+            fitbitRun.copy(healthConnectSourcePackage = null),
+            epochDay,
+            data
+        )
+        assertNotNull(unfiltered)
+        assertEquals(75.0, unfiltered!!.value, 0.01)
+    }
+
+    @Test
+    fun staleLogRemovalProtectsManualAndSkippedLogs() {
+        val hcLog = HabitLog(
+            id = 1L,
+            habitId = 7L,
+            dateEpochDay = date.toEpochDay(),
+            value = 1.0,
+            completed = true,
+            skipped = false,
+            source = HabitLogSource.HEALTH_CONNECT
+        )
+        assertTrue(HealthConnectEvaluator.shouldRemoveStaleHealthConnectLog(hcLog))
+        assertFalse(HealthConnectEvaluator.shouldRemoveStaleHealthConnectLog(hcLog.copy(skipped = true)))
+        assertFalse(HealthConnectEvaluator.shouldRemoveStaleHealthConnectLog(hcLog.copy(source = HabitLogSource.MANUAL)))
+        assertFalse(
+            HealthConnectEvaluator.shouldRemoveStaleHealthConnectLog(
+                hcLog.copy(source = HabitLogSource.MANUAL, completed = false, value = 0.0)
+            )
+        )
+        assertFalse(
+            HealthConnectEvaluator.shouldRemoveStaleHealthConnectLog(
+                hcLog.copy(source = HabitLogSource.MANUAL, skipped = true, completed = false)
+            )
+        )
+        assertFalse(HealthConnectEvaluator.shouldRemoveStaleHealthConnectLog(null))
+    }
+
+    @Test
+    fun shouldResyncHabitAfterEditDetectsRelevantRuleChangesOnly() {
+        val base = Habit(
+            id = 7L,
+            name = "Weigh in",
+            type = HabitType.YES_NO,
+            healthConnectMetric = HealthConnectMetric.WEIGHT,
+            healthConnectSourcePackage = null
+        )
+        assertFalse(HealthConnectEvaluator.shouldResyncHabitAfterEdit(null, base))
+        assertFalse(HealthConnectEvaluator.shouldResyncHabitAfterEdit(base, base.copy(name = "Daily Weigh-in")))
+        assertFalse(HealthConnectEvaluator.shouldResyncHabitAfterEdit(base, base.copy(sortOrder = 5, reminderTimeMinutes = 480)))
+        assertTrue(
+            HealthConnectEvaluator.shouldResyncHabitAfterEdit(
+                base,
+                base.copy(healthConnectSourcePackage = "com.fitbit.FitbitMobile")
+            )
+        )
+        assertTrue(
+            HealthConnectEvaluator.shouldResyncHabitAfterEdit(
+                base,
+                base.copy(healthConnectMetric = HealthConnectMetric.BODY_FAT)
+            )
+        )
+        assertTrue(
+            HealthConnectEvaluator.shouldResyncHabitAfterEdit(
+                base,
+                base.copy(type = HabitType.NUMERIC, targetValue = 100.0, unit = "kg")
+            )
+        )
+        assertFalse(
+            HealthConnectEvaluator.shouldResyncHabitAfterEdit(
+                base,
+                base.copy(healthConnectSourcePackage = "com.fitbit.FitbitMobile", isArchived = true)
+            )
+        )
+        assertFalse(
+            HealthConnectEvaluator.shouldResyncHabitAfterEdit(
+                base,
+                base.copy(healthConnectMetric = HealthConnectMetric.NONE)
+            )
+        )
+    }
+
+    @Test
+    fun resolveSourceDisplayNameUsesLabelThenKnownMapThenPackage() {
+        assertEquals(
+            "My Scale App",
+            HealthConnectEvaluator.resolveSourceDisplayName("com.example.scale", "My Scale App")
+        )
+        assertEquals(
+            "Fitbit",
+            HealthConnectEvaluator.resolveSourceDisplayName("com.fitbit.FitbitMobile", null)
+        )
+        assertEquals(
+            "com.example.unknown",
+            HealthConnectEvaluator.resolveSourceDisplayName("com.example.unknown", "  ")
+        )
+    }
 }

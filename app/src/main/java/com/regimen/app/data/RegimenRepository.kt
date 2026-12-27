@@ -15,6 +15,7 @@ import com.regimen.app.data.model.MedLogStatus
 import com.regimen.app.data.model.NutritionSubtype
 import com.regimen.app.data.model.TimeBlock
 import com.regimen.app.data.model.WorkoutSubtype
+import com.regimen.app.healthconnect.HealthConnectEvaluator
 import kotlinx.coroutines.flow.Flow
 import java.time.Instant
 import java.time.LocalDate
@@ -609,6 +610,8 @@ class RegimenRepository(
         onDataChanged()
     }
 
+    suspend fun getHabitById(habitId: Long): Habit? = habitDao.getById(habitId)
+
     suspend fun saveHabit(habit: Habit): Long {
         val cleanName = habit.name.trim()
         val cleanUnit = habit.unit?.trim()?.takeIf { it.isNotEmpty() }
@@ -623,6 +626,11 @@ class RegimenRepository(
             HealthConnectMetric.WORKOUT -> WorkoutSubtype.fromRaw(habit.healthConnectSubtype).name
             HealthConnectMetric.NUTRITION -> NutritionSubtype.fromRaw(habit.healthConnectSubtype).name
             else -> null
+        }
+        val cleanSourcePackage = if (habit.healthConnectMetric == HealthConnectMetric.NONE) {
+            null
+        } else {
+            HealthConnectEvaluator.normalizeSourcePackage(habit.healthConnectSourcePackage)
         }
         val cleanComparisonMode = if (habit.type == HabitType.NUMERIC) {
             habit.comparisonMode
@@ -642,7 +650,8 @@ class RegimenRepository(
                     sortOrder = sortOrder,
                     reminderTimeMinutes = cleanReminderTime,
                     healthConnectSubtype = cleanSubtype,
-                    comparisonMode = cleanComparisonMode
+                    comparisonMode = cleanComparisonMode,
+                    healthConnectSourcePackage = cleanSourcePackage
                 )
                 val id = habitDao.insert(draft)
                 savedHabit = draft.copy(id = id)
@@ -655,7 +664,8 @@ class RegimenRepository(
                     frequencyTarget = cleanFrequencyTarget,
                     reminderTimeMinutes = cleanReminderTime,
                     healthConnectSubtype = cleanSubtype,
-                    comparisonMode = cleanComparisonMode
+                    comparisonMode = cleanComparisonMode,
+                    healthConnectSourcePackage = cleanSourcePackage
                 )
                 habitDao.update(updated)
                 savedHabit = updated
@@ -970,5 +980,17 @@ class RegimenRepository(
             alarmCoordinator.onHabitResolvedForToday(habitId, dateEpochDay)
         }
         return updated
+    }
+
+    suspend fun deleteStaleHealthConnectHabitLog(
+        habitId: Long,
+        dateEpochDay: Long
+    ): Boolean = database.withTransaction {
+        val existing = habitLogDao.getByHabitAndDate(habitId, dateEpochDay) ?: return@withTransaction false
+        if (!HealthConnectEvaluator.shouldRemoveStaleHealthConnectLog(existing)) {
+            return@withTransaction false
+        }
+        habitLogDao.deleteById(existing.id)
+        true
     }
 }

@@ -721,4 +721,135 @@ class BackupPayloadTest {
         """.trimIndent()
         BackupPayload.fromJson(json)
     }
+
+    @Test
+    fun roundTripV7PreservesHealthConnectSourcePackage() {
+        val original = BackupData(
+            schemaVersion = BackupPayload.CURRENT_SCHEMA_VERSION,
+            exportedAt = 1_798_000_000_000L,
+            medications = emptyList(),
+            schedules = emptyList(),
+            logs = emptyList(),
+            habits = listOf(
+                Habit(
+                    id = 7L,
+                    name = "Weigh in",
+                    type = HabitType.YES_NO,
+                    healthConnectMetric = HealthConnectMetric.WEIGHT,
+                    healthConnectSourcePackage = "com.fitbit.FitbitMobile",
+                    createdAt = 1_796_000_000_000L
+                ),
+                Habit(
+                    id = 8L,
+                    name = "Steps",
+                    type = HabitType.NUMERIC,
+                    targetValue = 8000.0,
+                    unit = "steps",
+                    healthConnectMetric = HealthConnectMetric.STEPS,
+                    healthConnectSourcePackage = null,
+                    createdAt = 1_796_000_000_000L
+                )
+            ),
+            habitLogs = listOf(
+                HabitLog(
+                    id = 70L,
+                    habitId = 7L,
+                    dateEpochDay = 20_800L,
+                    value = 1.0,
+                    completed = true,
+                    skipped = false,
+                    source = HabitLogSource.HEALTH_CONNECT,
+                    updatedAt = 1_797_900_000_000L
+                )
+            )
+        )
+
+        assertEquals(7, BackupPayload.CURRENT_SCHEMA_VERSION)
+        val json = BackupPayload.toJson(original)
+        val parsed = BackupPayload.fromJson(json)
+        assertEquals(original, parsed)
+        assertEquals("com.fitbit.FitbitMobile", parsed.habits[0].healthConnectSourcePackage)
+        assertNull(parsed.habits[1].healthConnectSourcePackage)
+    }
+
+    @Test
+    fun fromJsonSupportsPreV7BackupsAndNormalizesBlankOrOrphanSourcePackages() {
+        val v6Json = """
+            {
+              "schemaVersion": 6,
+              "exportedAt": 1798000000000,
+              "medications": [],
+              "schedules": [],
+              "logs": [],
+              "habits": [
+                {
+                  "id": 7,
+                  "name": "Weigh in (omitted)",
+                  "type": "YES_NO",
+                  "targetValue": null,
+                  "unit": null,
+                  "frequencyType": "DAILY",
+                  "frequencyTarget": 1,
+                  "healthConnectMetric": "WEIGHT",
+                  "sortOrder": 0,
+                  "isArchived": false,
+                  "createdAt": 1796000000000,
+                  "reminderTimeMinutes": 480,
+                  "healthConnectSubtype": null,
+                  "comparisonMode": "AT_LEAST"
+                },
+                {
+                  "id": 8,
+                  "name": "Weigh in (blank)",
+                  "type": "YES_NO",
+                  "targetValue": null,
+                  "unit": null,
+                  "frequencyType": "DAILY",
+                  "frequencyTarget": 1,
+                  "healthConnectMetric": "WEIGHT",
+                  "sortOrder": 1,
+                  "isArchived": false,
+                  "createdAt": 1796000000000,
+                  "healthConnectSourcePackage": "   "
+                },
+                {
+                  "id": 9,
+                  "name": "Read (orphan source)",
+                  "type": "YES_NO",
+                  "targetValue": null,
+                  "unit": null,
+                  "frequencyType": "DAILY",
+                  "frequencyTarget": 1,
+                  "healthConnectMetric": "NONE",
+                  "sortOrder": 2,
+                  "isArchived": false,
+                  "createdAt": 1796000000000,
+                  "healthConnectSourcePackage": "com.fitbit.FitbitMobile"
+                },
+                {
+                  "id": 10,
+                  "name": "Weigh in (trimmed)",
+                  "type": "YES_NO",
+                  "targetValue": null,
+                  "unit": null,
+                  "frequencyType": "DAILY",
+                  "frequencyTarget": 1,
+                  "healthConnectMetric": "WEIGHT",
+                  "sortOrder": 3,
+                  "isArchived": false,
+                  "createdAt": 1796000000000,
+                  "healthConnectSourcePackage": " com.withings.wiscale2 "
+                }
+              ],
+              "habitLogs": []
+            }
+        """.trimIndent()
+
+        val parsed = BackupPayload.fromJson(v6Json)
+        assertEquals(6, parsed.schemaVersion)
+        assertNull(parsed.habits[0].healthConnectSourcePackage)
+        assertNull(parsed.habits[1].healthConnectSourcePackage)
+        assertNull(parsed.habits[2].healthConnectSourcePackage)
+        assertEquals("com.withings.wiscale2", parsed.habits[3].healthConnectSourcePackage)
+    }
 }

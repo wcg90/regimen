@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -69,6 +70,7 @@ import com.regimen.app.data.model.HealthConnectMetric
 import com.regimen.app.domain.HabitCalendarHelper
 import com.regimen.app.healthconnect.HabitSyncIssue
 import com.regimen.app.healthconnect.HabitSyncIssueKind
+import com.regimen.app.healthconnect.HealthConnectEvaluator
 import com.regimen.app.ui.meds.MedFormatters
 import java.time.LocalDate
 import java.time.YearMonth
@@ -89,6 +91,8 @@ fun HabitDetailSheet(
     onEdit: () -> Unit,
     onArchive: () -> Unit,
     onDelete: () -> Unit,
+    isSyncingHealthConnect: Boolean = false,
+    onResyncHealthConnect: (() -> Unit)? = null,
     onManageHealthConnectPermissions: (() -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -138,6 +142,9 @@ fun HabitDetailSheet(
                     }
                     if (habit.healthConnectMetric != HealthConnectMetric.NONE) {
                         append(" • Health Connect: ${habit.healthConnectMetric.displaySummary(habit.healthConnectSubtype)}")
+                        habit.healthConnectSourcePackage?.let { pkg ->
+                            append(" (${HealthConnectEvaluator.resolveSourceDisplayName(pkg)})")
+                        }
                     }
                 }
                 Text(
@@ -228,6 +235,18 @@ fun HabitDetailSheet(
                     Icon(Icons.Rounded.Archive, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
                     Text("Archive")
+                }
+            }
+
+            if (habit.healthConnectMetric != HealthConnectMetric.NONE && onResyncHealthConnect != null) {
+                OutlinedButton(
+                    onClick = onResyncHealthConnect,
+                    enabled = !isSyncingHealthConnect,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (isSyncingHealthConnect) "Re-syncing…" else "Re-sync Health Connect")
                 }
             }
 

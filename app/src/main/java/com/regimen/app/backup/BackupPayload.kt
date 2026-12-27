@@ -34,7 +34,7 @@ data class BackupSummary(
 )
 
 object BackupPayload {
-    const val CURRENT_SCHEMA_VERSION = 6
+    const val CURRENT_SCHEMA_VERSION = 7
 
     fun toJson(data: BackupData): String {
         val root = JSONObject().apply {
@@ -129,6 +129,11 @@ object BackupPayload {
                             put("healthConnectSubtype", JSONObject.NULL)
                         }
                         put("comparisonMode", habit.comparisonMode.name)
+                        if (habit.healthConnectSourcePackage != null) {
+                            put("healthConnectSourcePackage", habit.healthConnectSourcePackage)
+                        } else {
+                            put("healthConnectSourcePackage", JSONObject.NULL)
+                        }
                     }
                 )
             }
@@ -339,6 +344,16 @@ object BackupPayload {
                     obj.getString("healthConnectSubtype").trim().ifEmpty { null }
                 }
 
+                val healthConnectSourcePackage = if (
+                    metric == HealthConnectMetric.NONE ||
+                    !obj.has("healthConnectSourcePackage") ||
+                    obj.isNull("healthConnectSourcePackage")
+                ) {
+                    null
+                } else {
+                    obj.getString("healthConnectSourcePackage").trim().ifEmpty { null }
+                }
+
                 habits.add(
                     Habit(
                         id = id,
@@ -358,7 +373,8 @@ object BackupPayload {
                             obj.getInt("reminderTimeMinutes")
                         },
                         healthConnectSubtype = healthConnectSubtype,
-                        comparisonMode = comparisonMode
+                        comparisonMode = comparisonMode,
+                        healthConnectSourcePackage = healthConnectSourcePackage
                     )
                 )
             }

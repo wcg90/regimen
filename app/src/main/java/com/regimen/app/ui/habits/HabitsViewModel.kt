@@ -12,8 +12,10 @@ import com.regimen.app.data.model.HealthConnectMetric
 import com.regimen.app.domain.HabitStatsCalculator
 import com.regimen.app.healthconnect.HabitSyncIssue
 import com.regimen.app.healthconnect.HealthConnectBackgroundSyncScheduler
+import com.regimen.app.healthconnect.HealthConnectEvaluator
 import com.regimen.app.healthconnect.HealthConnectHabitSyncManager
 import com.regimen.app.healthconnect.HealthConnectPermissions
+import com.regimen.app.healthconnect.HealthConnectSourceOption
 import com.regimen.app.healthconnect.HealthConnectSyncCoordinator
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
@@ -267,10 +269,50 @@ class HabitsViewModel(
         }
     }
 
+    suspend fun discoverHealthConnectSources(
+        metric: HealthConnectMetric
+    ): List<HealthConnectSourceOption> {
+        return runCatching {
+            healthConnectSyncManager.discoverSourcesForMetric(metric)
+        }.getOrElse { emptyList() }
+    }
+
+    fun resyncHabit(habitId: Long) {
+        refreshHealthConnectStatus()
+        if (!hcSupportedState.value) {
+            hcStatusMessageState.value = "Health Connect requires Android 14+"
+            return
+        }
+        viewModelScope.launch {
+            resyncHabitInternal(habitId)
+        }
+    }
+
+    private suspend fun resyncHabitInternal(habitId: Long) {
+        hcSyncingState.value = true
+        val result = runCatching {
+            healthConnectSyncManager.resyncHabit(habitId)
+        }
+        hcSyncingState.value = false
+        hcStatusMessageState.value = result.fold(
+            onSuccess = { it.message },
+            onFailure = { "Re-sync failed: ${it.message ?: "Unknown error"}" }
+        )
+    }
+
     fun saveHabit(habit: Habit) {
         viewModelScope.launch {
-            repository.saveHabit(habit)
+            val previous = if (habit.id > 0L) repository.getHabitById(habit.id) else null
+            val savedId = repository.saveHabit(habit)
             healthConnectBackgroundSyncScheduler?.syncSchedule()
+            val savedHabit = repository.getHabitById(savedId)
+            if (savedHabit != null &&
+                HealthConnectEvaluator.shouldResyncHabitAfterEdit(previous, savedHabit) &&
+                hcSupportedState.value &&
+                HealthConnectPermissions.hasPermissionForMetric(appContext, savedHabit.healthConnectMetric)
+            ) {
+                resyncHabitInternal(savedId)
+            }
         }
     }
 

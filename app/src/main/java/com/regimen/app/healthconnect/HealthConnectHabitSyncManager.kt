@@ -15,6 +15,7 @@ import android.health.connect.datatypes.AggregationType
 import android.health.connect.datatypes.BloodGlucoseRecord
 import android.health.connect.datatypes.BloodPressureRecord
 import android.health.connect.datatypes.BodyFatRecord
+import android.health.connect.datatypes.DataOrigin
 import android.health.connect.datatypes.DistanceRecord
 import android.health.connect.datatypes.ExerciseSessionRecord
 import android.health.connect.datatypes.ExerciseSessionType
@@ -57,9 +58,16 @@ import java.time.ZoneId
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
+data class HealthConnectSourceOption(
+    val packageName: String,
+    val displayName: String,
+    val recordCount: Int? = null
+)
+
 data class HealthConnectSyncResult(
     val supported: Boolean,
     val updatedCount: Int,
+    val removedCount: Int = 0,
     val message: String? = null,
     val summary: SyncResult = SyncResult()
 )
@@ -68,6 +76,7 @@ data class HealthConnectBackfillResult(
     val supported: Boolean,
     val habitsUpdatedCount: Int,
     val logsSyncedCount: Int,
+    val logsRemovedCount: Int = 0,
     val daysProcessed: Int,
     val message: String,
     val summary: SyncResult = SyncResult()
@@ -151,12 +160,13 @@ class HealthConnectHabitSyncManager(
             habits = habits,
             startDate = startDate,
             endDate = today,
-            zone = zone
+            zone = zone,
+            pruneStaleLogs = true
         )
 
         lastAutoSyncAtMillis = now
         _lastSyncErrors.value = outcome.summary.errors
-        if (outcome.summary.logsSynced > 0) {
+        if (outcome.summary.logsSynced > 0 || outcome.summary.logsRemoved > 0) {
             RegimenWidgetUpdater.refreshAll(appContext)
         }
         val errorSuffix = if (outcome.summary.hasIssues) {
@@ -166,8 +176,12 @@ class HealthConnectHabitSyncManager(
             ""
         }
         val message = when {
+            outcome.summary.logsSynced > 0 && outcome.summary.logsRemoved > 0 ->
+                "Synced ${outcome.summary.logsSynced} update(s), removed ${outcome.summary.logsRemoved} stale HC log(s)$errorSuffix"
             outcome.summary.logsSynced > 0 ->
                 "Synced ${outcome.summary.logsSynced} habit update(s) from Health Connect$errorSuffix"
+            outcome.summary.logsRemoved > 0 ->
+                "Removed ${outcome.summary.logsRemoved} stale Health Connect log(s)$errorSuffix"
             outcome.summary.hasIssues ->
                 "Health Connect synced with ${outcome.summary.errorCount} rule error(s)"
             else ->
@@ -176,6 +190,7 @@ class HealthConnectHabitSyncManager(
         HealthConnectSyncResult(
             supported = true,
             updatedCount = outcome.summary.logsSynced,
+            removedCount = outcome.summary.logsRemoved,
             message = message,
             summary = outcome.summary
         )
@@ -245,15 +260,18 @@ class HealthConnectHabitSyncManager(
         val mergedSkipped = mutableSetOf<Long>()
         val mergedErrors = mutableMapOf<Long, HabitSyncIssue>()
         var totalLogsSynced = 0
+        var totalLogsRemoved = 0
 
         for (chunk in chunks) {
             val chunkOutcome = syncDateRange(
                 habits = habits,
                 startDate = chunk.startDate,
                 endDate = chunk.endDate,
-                zone = zone
+                zone = zone,
+                pruneStaleLogs = true
             )
             totalLogsSynced += chunkOutcome.summary.logsSynced
+            totalLogsRemoved += chunkOutcome.summary.logsRemoved
             updatedHabitIds.addAll(chunkOutcome.updatedHabitIds)
             mergedSucceeded.addAll(chunkOutcome.summary.succeededHabitIds)
             mergedSkipped.addAll(chunkOutcome.summary.skippedHabitIds)
@@ -275,13 +293,16 @@ class HealthConnectHabitSyncManager(
             database.habitDao().updateCreatedAtIfEarlier(habitId, earliestMillis)
         }
 
-        RegimenWidgetUpdater.refreshAll(appContext)
+        if (totalLogsSynced > 0 || totalLogsRemoved > 0) {
+            RegimenWidgetUpdater.refreshAll(appContext)
+        }
 
         val mergedSummary = SyncResult(
             succeededHabitIds = mergedSucceeded,
             skippedHabitIds = mergedSkipped,
             errors = mergedErrors,
-            logsSynced = totalLogsSynced
+            logsSynced = totalLogsSynced,
+            logsRemoved = totalLogsRemoved
         )
         val errorSuffix = if (mergedSummary.hasIssues) {
             val count = mergedSummary.errorCount
@@ -290,22 +311,295 @@ class HealthConnectHabitSyncManager(
             ""
         }
         val summary = when {
+            totalLogsSynced > 0 && totalLogsRemoved > 0 ->
+                "Re-synced $totalLogsSynced log(s), removed $totalLogsRemoved stale HC log(s) across ${updatedHabitIds.size} habit(s) ($effectiveDays days)$errorSuffix."
             totalLogsSynced > 0 ->
                 "Backfilled $totalLogsSynced log(s) across ${updatedHabitIds.size} habit(s) ($effectiveDays days)$errorSuffix."
+            totalLogsRemoved > 0 ->
+                "Removed $totalLogsRemoved stale Health Connect log(s) across ${updatedHabitIds.size} habit(s) ($effectiveDays days)$errorSuffix."
             mergedSummary.hasIssues ->
                 "Backfill finished with ${mergedSummary.errorCount} rule error(s) in the last $effectiveDays days."
             else ->
-                "No new Health Connect logs found in the last $effectiveDays days."
+                "No Health Connect changes found in the last $effectiveDays days."
         }
 
         HealthConnectBackfillResult(
             supported = true,
             habitsUpdatedCount = updatedHabitIds.size,
             logsSyncedCount = totalLogsSynced,
+            logsRemovedCount = totalLogsRemoved,
             daysProcessed = effectiveDays,
             message = summary,
             summary = mergedSummary
         )
+    }
+
+    suspend fun resyncHabit(
+        habitId: Long,
+        defaultLookbackDays: Int = 365
+    ): HealthConnectBackfillResult = syncMutex.withLock {
+        if (!HealthConnectPermissions.isSupported(appContext)) {
+            return@withLock HealthConnectBackfillResult(
+                supported = false,
+                habitsUpdatedCount = 0,
+                logsSyncedCount = 0,
+                daysProcessed = 0,
+                message = "Health Connect platform API requires Android 14+"
+            )
+        }
+
+        val habit = database.habitDao().getById(habitId)
+        if (habit == null || habit.isArchived || habit.healthConnectMetric == HealthConnectMetric.NONE) {
+            return@withLock HealthConnectBackfillResult(
+                supported = true,
+                habitsUpdatedCount = 0,
+                logsSyncedCount = 0,
+                daysProcessed = 0,
+                message = "Habit is not linked to an active Health Connect metric."
+            )
+        }
+
+        val metric = habit.healthConnectMetric
+        if (!isMetricSupportedOnDevice(metric)) {
+            return@withLock HealthConnectBackfillResult(
+                supported = true,
+                habitsUpdatedCount = 0,
+                logsSyncedCount = 0,
+                daysProcessed = 0,
+                message = "${metric.displayName} is not supported on this device.",
+                summary = SyncResult(skippedHabitIds = setOf(habit.id))
+            )
+        }
+
+        if (!HealthConnectPermissions.hasPermissionForMetric(appContext, metric)) {
+            return@withLock HealthConnectBackfillResult(
+                supported = true,
+                habitsUpdatedCount = 0,
+                logsSyncedCount = 0,
+                daysProcessed = 0,
+                message = "Missing Health Connect permission for ${metric.displayName}.",
+                summary = SyncResult(skippedHabitIds = setOf(habit.id))
+            )
+        }
+
+        val zone = ZoneId.systemDefault()
+        val today = LocalDate.now(zone)
+        val earliestHcEpochDay = database.habitLogDao().getEarliestHealthConnectEpochDay(habitId)
+        val daysFromEarliest = earliestHcEpochDay?.let { earliest ->
+            (today.toEpochDay() - earliest + 1L).coerceAtLeast(1L).toInt()
+        } ?: 0
+        val requestedDays = maxOf(defaultLookbackDays.coerceAtLeast(1), daysFromEarliest)
+            .coerceAtMost(MAX_RESYNC_DAYS)
+        val hasHistory = HealthConnectPermissions.hasHistoryReadPermission(appContext)
+        val effectiveDays = if (requestedDays > 30 && !hasHistory) 30 else requestedDays
+        val historyLimitedNote = if (requestedDays > 30 && !hasHistory) {
+            " (limited to 30 days — grant History access to re-sync older logs)"
+        } else {
+            ""
+        }
+
+        val chunks = HealthConnectEvaluator.buildDateChunks(
+            daysBack = effectiveDays,
+            today = today,
+            chunkSizeDays = HealthConnectEvaluator.DEFAULT_CHUNK_DAYS
+        )
+
+        var totalLogsSynced = 0
+        var totalLogsRemoved = 0
+        val updatedHabitIds = mutableSetOf<Long>()
+        val mergedSucceeded = mutableSetOf<Long>()
+        val mergedSkipped = mutableSetOf<Long>()
+        val mergedErrors = mutableMapOf<Long, HabitSyncIssue>()
+        var earliestSyncedDate: LocalDate? = null
+
+        for (chunk in chunks) {
+            val chunkOutcome = syncDateRange(
+                habits = listOf(habit),
+                startDate = chunk.startDate,
+                endDate = chunk.endDate,
+                zone = zone,
+                pruneStaleLogs = true
+            )
+            totalLogsSynced += chunkOutcome.summary.logsSynced
+            totalLogsRemoved += chunkOutcome.summary.logsRemoved
+            updatedHabitIds.addAll(chunkOutcome.updatedHabitIds)
+            mergedSucceeded.addAll(chunkOutcome.summary.succeededHabitIds)
+            mergedSkipped.addAll(chunkOutcome.summary.skippedHabitIds)
+            mergedErrors.putAll(chunkOutcome.summary.errors)
+            chunkOutcome.earliestSyncedDateByHabit[habitId]?.let { candidate ->
+                if (earliestSyncedDate == null || candidate.isBefore(earliestSyncedDate)) {
+                    earliestSyncedDate = candidate
+                }
+            }
+        }
+        mergedSucceeded.removeAll(mergedErrors.keys)
+        mergedSkipped.removeAll(mergedErrors.keys)
+        mergedSkipped.removeAll(mergedSucceeded)
+
+        val updatedErrorMap = _lastSyncErrors.value.toMutableMap()
+        if (habitId in mergedErrors) {
+            updatedErrorMap[habitId] = mergedErrors.getValue(habitId)
+        } else {
+            updatedErrorMap.remove(habitId)
+        }
+        _lastSyncErrors.value = updatedErrorMap
+
+        earliestSyncedDate?.let { earliestDate ->
+            val earliestMillis = earliestDate.atStartOfDay(zone).toInstant().toEpochMilli()
+            database.habitDao().updateCreatedAtIfEarlier(habitId, earliestMillis)
+        }
+
+        if (totalLogsSynced > 0 || totalLogsRemoved > 0) {
+            RegimenWidgetUpdater.refreshAll(appContext)
+        }
+
+        val mergedSummary = SyncResult(
+            succeededHabitIds = mergedSucceeded,
+            skippedHabitIds = mergedSkipped,
+            errors = mergedErrors,
+            logsSynced = totalLogsSynced,
+            logsRemoved = totalLogsRemoved
+        )
+        val message = when {
+            mergedSummary.hasIssues ->
+                "Re-sync failed for ${habit.name}: ${mergedErrors[habitId]?.message ?: "Unknown error"}$historyLimitedNote"
+            totalLogsSynced > 0 && totalLogsRemoved > 0 ->
+                "Re-synced ${habit.name}: $totalLogsSynced updated, $totalLogsRemoved stale HC log(s) removed$historyLimitedNote"
+            totalLogsRemoved > 0 ->
+                "Re-synced ${habit.name}: removed $totalLogsRemoved stale HC log(s)$historyLimitedNote"
+            totalLogsSynced > 0 ->
+                "Re-synced ${habit.name}: $totalLogsSynced log(s) updated$historyLimitedNote"
+            else ->
+                "${habit.name} is up to date ($effectiveDays days)$historyLimitedNote"
+        }
+
+        HealthConnectBackfillResult(
+            supported = true,
+            habitsUpdatedCount = updatedHabitIds.size,
+            logsSyncedCount = totalLogsSynced,
+            logsRemovedCount = totalLogsRemoved,
+            daysProcessed = effectiveDays,
+            message = message,
+            summary = mergedSummary
+        )
+    }
+
+    suspend fun discoverSourcesForMetric(
+        metric: HealthConnectMetric,
+        lookbackDays: Int = 365
+    ): List<HealthConnectSourceOption> {
+        if (!HealthConnectPermissions.isSupported(appContext)) return emptyList()
+        if (metric == HealthConnectMetric.NONE) return emptyList()
+        if (!isMetricSupportedOnDevice(metric)) return emptyList()
+        if (!HealthConnectPermissions.hasPermissionForMetric(appContext, metric)) return emptyList()
+
+        val manager = appContext.getSystemService(HealthConnectManager::class.java) ?: return emptyList()
+        val effectiveDays = if (lookbackDays > 30 &&
+            !HealthConnectPermissions.hasHistoryReadPermission(appContext)
+        ) {
+            30
+        } else {
+            lookbackDays.coerceAtLeast(1)
+        }
+        val zone = ZoneId.systemDefault()
+        val today = LocalDate.now(zone)
+        val startDate = today.minusDays((effectiveDays - 1).toLong())
+        val startInstant = startDate.atStartOfDay(zone).toInstant()
+        val endInstant = today.plusDays(1).atStartOfDay(zone).toInstant()
+
+        val countsByPackage = runCatching {
+            discoverPackageCounts(manager, metric, startInstant, endInstant)
+        }.getOrElse { emptyMap() }
+
+        val pm = appContext.packageManager
+        return countsByPackage.entries
+            .filter { (pkg, _) -> pkg.isNotBlank() }
+            .map { (pkg, count) ->
+                val appLabel = runCatching {
+                    val info = pm.getApplicationInfo(pkg, 0)
+                    pm.getApplicationLabel(info).toString()
+                }.getOrNull()
+                HealthConnectSourceOption(
+                    packageName = pkg,
+                    displayName = HealthConnectEvaluator.resolveSourceDisplayName(pkg, appLabel),
+                    recordCount = count
+                )
+            }
+            .sortedWith(
+                compareByDescending<HealthConnectSourceOption> { it.recordCount ?: -1 }
+                    .thenBy { it.displayName.lowercase() }
+            )
+    }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private suspend fun discoverPackageCounts(
+        manager: HealthConnectManager,
+        metric: HealthConnectMetric,
+        startInstant: Instant,
+        endInstant: Instant
+    ): Map<String, Int?> {
+        val counts = mutableMapOf<String, Int?>()
+        suspend fun <T : Record> collectRawCounts(recordClass: Class<T>) {
+            val records = readAllPages(
+                recordClass = recordClass,
+                start = startInstant,
+                end = endInstant,
+                sourcePackage = null,
+                maxPages = MAX_DISCOVERY_PAGES
+            )
+            for (record in records) {
+                val pkg = record.metadata.dataOrigin.packageName
+                if (pkg.isNotBlank()) {
+                    counts[pkg] = (counts[pkg] ?: 0) + 1
+                }
+            }
+        }
+        suspend fun <T> collectAggregatedOrigins(aggregationType: AggregationType<T>) {
+            val filter = TimeInstantRangeFilter.Builder()
+                .setStartTime(startInstant)
+                .setEndTime(endInstant)
+                .build()
+            val req = AggregateRecordsRequest.Builder<T>(filter)
+                .addAggregationType(aggregationType)
+                .build()
+            val response = aggregateSingle(manager, req)
+            for (origin in response.getDataOrigins(aggregationType)) {
+                val pkg = origin.packageName
+                if (pkg.isNotBlank() && pkg !in counts) {
+                    counts[pkg] = null
+                }
+            }
+        }
+
+        when (metric) {
+            HealthConnectMetric.NONE -> Unit
+            HealthConnectMetric.WEIGHT -> {
+                collectRawCounts(WeightRecord::class.java)
+                runCatching { collectAggregatedOrigins(WeightRecord.WEIGHT_AVG) }
+            }
+            HealthConnectMetric.BODY_FAT -> collectRawCounts(BodyFatRecord::class.java)
+            HealthConnectMetric.BLOOD_PRESSURE -> collectRawCounts(BloodPressureRecord::class.java)
+            HealthConnectMetric.BLOOD_GLUCOSE -> collectRawCounts(BloodGlucoseRecord::class.java)
+            HealthConnectMetric.WORKOUT, HealthConnectMetric.WALK_SESSION ->
+                collectRawCounts(ExerciseSessionRecord::class.java)
+            HealthConnectMetric.SLEEP -> collectRawCounts(SleepSessionRecord::class.java)
+            HealthConnectMetric.NUTRITION -> collectRawCounts(NutritionRecord::class.java)
+            HealthConnectMetric.HYDRATION -> collectRawCounts(HydrationRecord::class.java)
+            HealthConnectMetric.MINDFULNESS -> {
+                if (HealthConnectPermissions.isMindfulnessSupported()) {
+                    counts.putAll(MindfulnessReader.discoverPackageCounts(this, startInstant, endInstant))
+                }
+            }
+            HealthConnectMetric.STEPS -> collectAggregatedOrigins(StepsRecord.STEPS_COUNT_TOTAL)
+            HealthConnectMetric.DISTANCE -> collectAggregatedOrigins(DistanceRecord.DISTANCE_TOTAL)
+            HealthConnectMetric.ACTIVE_CALORIES ->
+                collectAggregatedOrigins(ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL)
+            HealthConnectMetric.FLOORS_CLIMBED ->
+                collectAggregatedOrigins(FloorsClimbedRecord.FLOORS_CLIMBED_TOTAL)
+            HealthConnectMetric.RESTING_HEART_RATE ->
+                collectAggregatedOrigins(RestingHeartRateRecord.BPM_AVG)
+        }
+        return counts
     }
 
     @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
@@ -313,7 +607,76 @@ class HealthConnectHabitSyncManager(
         habits: List<Habit>,
         startDate: LocalDate,
         endDate: LocalDate,
-        zone: ZoneId
+        zone: ZoneId,
+        pruneStaleLogs: Boolean = true
+    ): HabitSyncBatchOutcome {
+        val groupedBySource = habits.groupBy {
+            HealthConnectEvaluator.normalizeSourcePackage(it.healthConnectSourcePackage)
+        }
+        if (groupedBySource.size == 1) {
+            val (sourcePackage, groupHabits) = groupedBySource.entries.first()
+            return syncDateRangeForSource(
+                habits = groupHabits,
+                sourcePackage = sourcePackage,
+                startDate = startDate,
+                endDate = endDate,
+                zone = zone,
+                pruneStaleLogs = pruneStaleLogs
+            )
+        }
+
+        val mergedSucceeded = mutableSetOf<Long>()
+        val mergedSkipped = mutableSetOf<Long>()
+        val mergedErrors = mutableMapOf<Long, HabitSyncIssue>()
+        val mergedUpdatedHabitIds = mutableSetOf<Long>()
+        val mergedEarliestByHabit = mutableMapOf<Long, LocalDate>()
+        var totalSynced = 0
+        var totalRemoved = 0
+
+        for ((sourcePackage, groupHabits) in groupedBySource) {
+            val groupOutcome = syncDateRangeForSource(
+                habits = groupHabits,
+                sourcePackage = sourcePackage,
+                startDate = startDate,
+                endDate = endDate,
+                zone = zone,
+                pruneStaleLogs = pruneStaleLogs
+            )
+            mergedSucceeded.addAll(groupOutcome.summary.succeededHabitIds)
+            mergedSkipped.addAll(groupOutcome.summary.skippedHabitIds)
+            mergedErrors.putAll(groupOutcome.summary.errors)
+            mergedUpdatedHabitIds.addAll(groupOutcome.updatedHabitIds)
+            totalSynced += groupOutcome.summary.logsSynced
+            totalRemoved += groupOutcome.summary.logsRemoved
+            for ((habitId, earliest) in groupOutcome.earliestSyncedDateByHabit) {
+                val existing = mergedEarliestByHabit[habitId]
+                if (existing == null || earliest.isBefore(existing)) {
+                    mergedEarliestByHabit[habitId] = earliest
+                }
+            }
+        }
+
+        return HabitSyncBatchOutcome(
+            summary = SyncResult(
+                succeededHabitIds = mergedSucceeded,
+                skippedHabitIds = mergedSkipped,
+                errors = mergedErrors,
+                logsSynced = totalSynced,
+                logsRemoved = totalRemoved
+            ),
+            updatedHabitIds = mergedUpdatedHabitIds,
+            earliestSyncedDateByHabit = mergedEarliestByHabit
+        )
+    }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private suspend fun syncDateRangeForSource(
+        habits: List<Habit>,
+        sourcePackage: String?,
+        startDate: LocalDate,
+        endDate: LocalDate,
+        zone: ZoneId,
+        pruneStaleLogs: Boolean
     ): HabitSyncBatchOutcome {
         val startInstant = startDate.atStartOfDay(zone).toInstant()
         val endInstant = endDate.plusDays(1).atStartOfDay(zone).toInstant()
@@ -344,13 +707,13 @@ class HealthConnectHabitSyncManager(
 
         val weightSamplesByDate = if (canReadMetric(neededMetrics, HealthConnectMetric.WEIGHT)) {
             runMetricRead(neededMetrics, HealthConnectMetric.WEIGHT, metricErrors = metricErrors, fallback = emptyMap()) {
-                readWeightSamplesByDate(startInstant, endInstant, zone)
+                readWeightSamplesByDate(startInstant, endInstant, zone, sourcePackage)
             }
         } else emptyMap()
 
         val stepsByDate = if (canReadMetric(neededMetrics, HealthConnectMetric.STEPS)) {
             runMetricRead(neededMetrics, HealthConnectMetric.STEPS, metricErrors = metricErrors, fallback = emptyMap()) {
-                aggregateDailyPeriod(manager, startDate, endDate, StepsRecord.STEPS_COUNT_TOTAL) { it }
+                aggregateDailyPeriod(manager, startDate, endDate, StepsRecord.STEPS_COUNT_TOTAL, sourcePackage) { it }
             }
         } else emptyMap()
 
@@ -365,13 +728,13 @@ class HealthConnectHabitSyncManager(
                 metricErrors = metricErrors,
                 fallback = emptyMap()
             ) {
-                readExerciseSessionsByDate(startInstant, endInstant, zone)
+                readExerciseSessionsByDate(startInstant, endInstant, zone, sourcePackage)
             }
         } else emptyMap()
 
         val bloodPressureReadingsByDate = if (canReadMetric(neededMetrics, HealthConnectMetric.BLOOD_PRESSURE)) {
             runMetricRead(neededMetrics, HealthConnectMetric.BLOOD_PRESSURE, metricErrors = metricErrors, fallback = emptyMap()) {
-                readBloodPressureCountsByDate(startInstant, endInstant, zone)
+                readBloodPressureCountsByDate(startInstant, endInstant, zone, sourcePackage)
             }
         } else emptyMap()
 
@@ -387,14 +750,15 @@ class HealthConnectHabitSyncManager(
                     endDate = endDate,
                     startInstant = startInstant,
                     endInstant = endInstant,
-                    zone = zone
+                    zone = zone,
+                    sourcePackage = sourcePackage
                 )
             }
         } else emptyMap()
 
         val sleepHoursByDate = if (canReadMetric(neededMetrics, HealthConnectMetric.SLEEP)) {
             runMetricRead(neededMetrics, HealthConnectMetric.SLEEP, metricErrors = metricErrors, fallback = emptyMap()) {
-                readSleepHoursByWakeDate(manager, startDate, endDate, zone)
+                readSleepHoursByWakeDate(manager, startDate, endDate, zone, sourcePackage)
             }
         } else emptyMap()
 
@@ -408,13 +772,13 @@ class HealthConnectHabitSyncManager(
                 metricErrors = metricErrors,
                 fallback = emptyMap<Long, Int>() to emptyMap<Long, DailyNutritionTotals>()
             ) {
-                readNutritionData(manager, nutritionHabits, startDate, endDate, startInstant, endInstant, zone)
+                readNutritionData(manager, nutritionHabits, startDate, endDate, startInstant, endInstant, zone, sourcePackage)
             }
         } else emptyMap<Long, Int>() to emptyMap()
 
         val hydrationOzByDate = if (canReadMetric(neededMetrics, HealthConnectMetric.HYDRATION)) {
             runMetricRead(neededMetrics, HealthConnectMetric.HYDRATION, metricErrors = metricErrors, fallback = emptyMap()) {
-                aggregateDailyPeriod(manager, startDate, endDate, HydrationRecord.VOLUME_TOTAL) { volume ->
+                aggregateDailyPeriod(manager, startDate, endDate, HydrationRecord.VOLUME_TOTAL, sourcePackage) { volume ->
                     volume.inLiters * US_FL_OZ_PER_LITER
                 }
             }
@@ -422,7 +786,7 @@ class HealthConnectHabitSyncManager(
 
         val distanceMilesByDate = if (canReadMetric(neededMetrics, HealthConnectMetric.DISTANCE)) {
             runMetricRead(neededMetrics, HealthConnectMetric.DISTANCE, metricErrors = metricErrors, fallback = emptyMap()) {
-                aggregateDailyPeriod(manager, startDate, endDate, DistanceRecord.DISTANCE_TOTAL) { length ->
+                aggregateDailyPeriod(manager, startDate, endDate, DistanceRecord.DISTANCE_TOTAL, sourcePackage) { length ->
                     length.inMeters / METERS_PER_MILE
                 }
             }
@@ -434,7 +798,8 @@ class HealthConnectHabitSyncManager(
                     manager,
                     startDate,
                     endDate,
-                    ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL
+                    ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL,
+                    sourcePackage
                 ) { energy ->
                     energy.inCalories / SMALL_CALORIES_PER_KCAL
                 }
@@ -443,30 +808,33 @@ class HealthConnectHabitSyncManager(
 
         val floorsClimbedByDate = if (canReadMetric(neededMetrics, HealthConnectMetric.FLOORS_CLIMBED)) {
             runMetricRead(neededMetrics, HealthConnectMetric.FLOORS_CLIMBED, metricErrors = metricErrors, fallback = emptyMap()) {
-                aggregateDailyPeriod(manager, startDate, endDate, FloorsClimbedRecord.FLOORS_CLIMBED_TOTAL) { it }
+                aggregateDailyPeriod(manager, startDate, endDate, FloorsClimbedRecord.FLOORS_CLIMBED_TOTAL, sourcePackage) { it }
             }
         } else emptyMap()
 
         val bodyFatPercentByDate = if (canReadMetric(neededMetrics, HealthConnectMetric.BODY_FAT)) {
             runMetricRead(neededMetrics, HealthConnectMetric.BODY_FAT, metricErrors = metricErrors, fallback = emptyMap()) {
-                readBodyFatPercentByDate(startInstant, endInstant, zone)
+                readBodyFatPercentByDate(startInstant, endInstant, zone, sourcePackage)
             }
         } else emptyMap()
 
         val restingHeartRateBpmByDate = if (canReadMetric(neededMetrics, HealthConnectMetric.RESTING_HEART_RATE)) {
             runMetricRead(neededMetrics, HealthConnectMetric.RESTING_HEART_RATE, metricErrors = metricErrors, fallback = emptyMap()) {
-                aggregateDailyPeriod(manager, startDate, endDate, RestingHeartRateRecord.BPM_AVG) { it.toDouble() }
+                aggregateDailyPeriod(manager, startDate, endDate, RestingHeartRateRecord.BPM_AVG, sourcePackage) { it.toDouble() }
             }
         } else emptyMap()
 
         val bloodGlucoseByDate = if (canReadMetric(neededMetrics, HealthConnectMetric.BLOOD_GLUCOSE)) {
             runMetricRead(neededMetrics, HealthConnectMetric.BLOOD_GLUCOSE, metricErrors = metricErrors, fallback = emptyMap()) {
-                readBloodGlucoseByDate(startInstant, endInstant, zone)
+                readBloodGlucoseByDate(startInstant, endInstant, zone, sourcePackage)
             }
         } else emptyMap()
 
         val dailyData = HealthConnectDailyData(
-            weightSamplesByDate = weightSamplesByDate,
+            weightSamplesByDate = weightSamplesByDate.mapValues { (_, list) ->
+                list.map { it.timeMillis to it.grams }
+            },
+            weightRecordsByDate = weightSamplesByDate,
             stepsByDate = stepsByDate,
             exerciseSessionsByDate = exerciseSessionsByDate,
             bloodPressureReadingsByDate = bloodPressureReadingsByDate,
@@ -504,6 +872,13 @@ class HealthConnectHabitSyncManager(
                     value = evaluation.value,
                     completed = evaluation.completed
                 )
+            },
+            removeStaleLog = if (pruneStaleLogs) {
+                { habitId, epochDay ->
+                    repository.deleteStaleHealthConnectHabitLog(habitId, epochDay)
+                }
+            } else {
+                null
             },
             classifyError = ::classifyPlatformError
         )
@@ -559,16 +934,21 @@ class HealthConnectHabitSyncManager(
     private suspend fun readWeightSamplesByDate(
         start: Instant,
         end: Instant,
-        zone: ZoneId
-    ): Map<Long, List<Pair<Long, Double>>> {
-        val records = readAllPages(WeightRecord::class.java, start, end)
+        zone: ZoneId,
+        sourcePackage: String? = null
+    ): Map<Long, List<WeightRecordSample>> {
+        val records = readAllPages(WeightRecord::class.java, start, end, sourcePackage)
         return records.groupBy(
             keySelector = { record ->
                 val recordZone = record.zoneOffset ?: zone
                 record.time.atZone(recordZone).toLocalDate().toEpochDay()
             },
             valueTransform = { record ->
-                record.time.toEpochMilli() to record.weight.inGrams
+                WeightRecordSample(
+                    timeMillis = record.time.toEpochMilli(),
+                    grams = record.weight.inGrams,
+                    sourcePackage = record.metadata.dataOrigin.packageName
+                )
             }
         )
     }
@@ -577,9 +957,10 @@ class HealthConnectHabitSyncManager(
     private suspend fun readExerciseSessionsByDate(
         start: Instant,
         end: Instant,
-        zone: ZoneId
+        zone: ZoneId,
+        sourcePackage: String? = null
     ): Map<Long, List<ExerciseSessionSample>> {
-        val records = readAllPages(ExerciseSessionRecord::class.java, start, end)
+        val records = readAllPages(ExerciseSessionRecord::class.java, start, end, sourcePackage)
         return records.groupBy(
             keySelector = { record ->
                 val recordZone = record.startZoneOffset ?: zone
@@ -593,7 +974,8 @@ class HealthConnectHabitSyncManager(
                     subtypes = mapExerciseSessionType(record.exerciseType),
                     durationMinutes = durationMinutes,
                     startMillis = record.startTime.toEpochMilli(),
-                    endMillis = record.endTime.toEpochMilli()
+                    endMillis = record.endTime.toEpochMilli(),
+                    sourcePackage = record.metadata.dataOrigin.packageName
                 )
             }
         )
@@ -603,9 +985,10 @@ class HealthConnectHabitSyncManager(
     private suspend fun readBloodPressureCountsByDate(
         start: Instant,
         end: Instant,
-        zone: ZoneId
+        zone: ZoneId,
+        sourcePackage: String? = null
     ): Map<Long, Int> {
-        val records = readAllPages(BloodPressureRecord::class.java, start, end)
+        val records = readAllPages(BloodPressureRecord::class.java, start, end, sourcePackage)
         return records.groupingBy { record ->
             val recordZone = record.zoneOffset ?: zone
             record.time.atZone(recordZone).toLocalDate().toEpochDay()
@@ -616,9 +999,10 @@ class HealthConnectHabitSyncManager(
     private suspend fun readBodyFatPercentByDate(
         start: Instant,
         end: Instant,
-        zone: ZoneId
+        zone: ZoneId,
+        sourcePackage: String? = null
     ): Map<Long, Double> {
-        val records = readAllPages(BodyFatRecord::class.java, start, end)
+        val records = readAllPages(BodyFatRecord::class.java, start, end, sourcePackage)
         return records
             .groupBy { record ->
                 val recordZone = record.zoneOffset ?: zone
@@ -633,9 +1017,10 @@ class HealthConnectHabitSyncManager(
     private suspend fun readBloodGlucoseByDate(
         start: Instant,
         end: Instant,
-        zone: ZoneId
+        zone: ZoneId,
+        sourcePackage: String? = null
     ): Map<Long, DailyBloodGlucose> {
-        val records = readAllPages(BloodGlucoseRecord::class.java, start, end)
+        val records = readAllPages(BloodGlucoseRecord::class.java, start, end, sourcePackage)
         return records
             .groupBy { record ->
                 val recordZone = record.zoneOffset ?: zone
@@ -659,11 +1044,12 @@ class HealthConnectHabitSyncManager(
         manager: HealthConnectManager,
         startDate: LocalDate,
         endDate: LocalDate,
-        zone: ZoneId
+        zone: ZoneId,
+        sourcePackage: String? = null
     ): Map<Long, Double> {
         val queryStart = startDate.minusDays(1).atStartOfDay(zone).toInstant()
         val queryEnd = endDate.plusDays(1).atStartOfDay(zone).toInstant()
-        val records = readAllPages(SleepSessionRecord::class.java, queryStart, queryEnd)
+        val records = readAllPages(SleepSessionRecord::class.java, queryStart, queryEnd, sourcePackage)
         if (records.isEmpty()) return emptyMap()
 
         val sessionsByWakeDate = records
@@ -684,10 +1070,12 @@ class HealthConnectHabitSyncManager(
                     .setStartTime(minStart)
                     .setEndTime(maxEnd)
                     .build()
-                val req = AggregateRecordsRequest.Builder<Long>(filter)
+                val reqBuilder = AggregateRecordsRequest.Builder<Long>(filter)
                     .addAggregationType(SleepSessionRecord.SLEEP_DURATION_TOTAL)
-                    .build()
-                aggregateSingle(manager, req).get(SleepSessionRecord.SLEEP_DURATION_TOTAL)
+                if (sourcePackage != null) {
+                    reqBuilder.addDataOriginsFilter(DataOrigin.Builder().setPackageName(sourcePackage).build())
+                }
+                aggregateSingle(manager, reqBuilder.build()).get(SleepSessionRecord.SLEEP_DURATION_TOTAL)
             } catch (_: Exception) {
                 null
             } ?: HealthConnectEvaluator.mergedDurationMillis(
@@ -709,7 +1097,8 @@ class HealthConnectHabitSyncManager(
         endDate: LocalDate,
         startInstant: Instant,
         endInstant: Instant,
-        zone: ZoneId
+        zone: ZoneId,
+        sourcePackage: String? = null
     ): Pair<Map<Long, Int>, Map<Long, DailyNutritionTotals>> {
         val needsCounts = nutritionHabits.any { habit ->
             habit.type == HabitType.YES_NO ||
@@ -721,7 +1110,7 @@ class HealthConnectHabitSyncManager(
             .toSet()
 
         val logCounts = if (needsCounts) {
-            readAllPages(NutritionRecord::class.java, startInstant, endInstant)
+            readAllPages(NutritionRecord::class.java, startInstant, endInstant, sourcePackage)
                 .groupingBy { record ->
                     val recordZone = record.startZoneOffset ?: zone
                     record.startTime.atZone(recordZone).toLocalDate().toEpochDay()
@@ -732,7 +1121,7 @@ class HealthConnectHabitSyncManager(
         }
 
         val caloriesByDay: Map<Long, Double> = if (NutritionSubtype.CALORIES_KCAL in neededSubtypes) {
-            aggregateDailyPeriod(manager, startDate, endDate, NutritionRecord.ENERGY_TOTAL) { energy: Energy ->
+            aggregateDailyPeriod(manager, startDate, endDate, NutritionRecord.ENERGY_TOTAL, sourcePackage) { energy: Energy ->
                 energy.inCalories / SMALL_CALORIES_PER_KCAL
             }
         } else emptyMap()
@@ -749,7 +1138,7 @@ class HealthConnectHabitSyncManager(
         val fatByDay = mutableMapOf<Long, Double>()
 
         if (massAggregations.isNotEmpty()) {
-            val buckets = aggregateDailyBuckets(manager, startDate, endDate, massAggregations)
+            val buckets = aggregateDailyBuckets(manager, startDate, endDate, massAggregations, sourcePackage)
             for ((epochDay, response) in buckets) {
                 if (NutritionSubtype.PROTEIN_G in neededSubtypes) {
                     response.get(NutritionRecord.PROTEIN_TOTAL)?.inGrams?.let {
@@ -794,9 +1183,10 @@ class HealthConnectHabitSyncManager(
         startDate: LocalDate,
         endDate: LocalDate,
         aggregationType: AggregationType<T>,
+        sourcePackage: String? = null,
         transform: (T) -> R
     ): Map<Long, R> {
-        val responses = aggregateDailyBuckets(manager, startDate, endDate, listOf(aggregationType))
+        val responses = aggregateDailyBuckets(manager, startDate, endDate, listOf(aggregationType), sourcePackage)
         val mapped = mutableMapOf<Long, R>()
         for ((epochDay, response) in responses) {
             val value = response.get(aggregationType) ?: continue
@@ -814,7 +1204,8 @@ class HealthConnectHabitSyncManager(
         manager: HealthConnectManager,
         startDate: LocalDate,
         endDate: LocalDate,
-        aggregationTypes: List<AggregationType<T>>
+        aggregationTypes: List<AggregationType<T>>,
+        sourcePackage: String? = null
     ): Map<Long, DayAggregationLookup<T>> {
         val rangeFilter = LocalTimeRangeFilter.Builder()
             .setStartTime(startDate.atStartOfDay())
@@ -823,6 +1214,9 @@ class HealthConnectHabitSyncManager(
         val requestBuilder = AggregateRecordsRequest.Builder<T>(rangeFilter)
         for (type in aggregationTypes) {
             requestBuilder.addAggregationType(type)
+        }
+        if (sourcePackage != null) {
+            requestBuilder.addDataOriginsFilter(DataOrigin.Builder().setPackageName(sourcePackage).build())
         }
         val groupRequest = requestBuilder.build()
 
@@ -837,9 +1231,9 @@ class HealthConnectHabitSyncManager(
             throw sec
         } catch (hc: HealthConnectException) {
             if (hc.errorCode == HealthConnectException.ERROR_SECURITY) throw hc
-            aggregatePerDayFallback(manager, startDate, endDate, aggregationTypes)
+            aggregatePerDayFallback(manager, startDate, endDate, aggregationTypes, sourcePackage)
         } catch (_: Exception) {
-            aggregatePerDayFallback(manager, startDate, endDate, aggregationTypes)
+            aggregatePerDayFallback(manager, startDate, endDate, aggregationTypes, sourcePackage)
         }
     }
 
@@ -848,7 +1242,8 @@ class HealthConnectHabitSyncManager(
         manager: HealthConnectManager,
         startDate: LocalDate,
         endDate: LocalDate,
-        aggregationTypes: List<AggregationType<T>>
+        aggregationTypes: List<AggregationType<T>>,
+        sourcePackage: String? = null
     ): Map<Long, DayAggregationLookup<T>> {
         val out = mutableMapOf<Long, DayAggregationLookup<T>>()
         var cursor = startDate
@@ -860,6 +1255,9 @@ class HealthConnectHabitSyncManager(
             val reqBuilder = AggregateRecordsRequest.Builder<T>(dayFilter)
             for (type in aggregationTypes) {
                 reqBuilder.addAggregationType(type)
+            }
+            if (sourcePackage != null) {
+                reqBuilder.addDataOriginsFilter(DataOrigin.Builder().setPackageName(sourcePackage).build())
             }
             val response = aggregateSingle(manager, reqBuilder.build())
             out[cursor.toEpochDay()] = object : DayAggregationLookup<T> {
@@ -924,7 +1322,9 @@ class HealthConnectHabitSyncManager(
     private suspend fun <T : Record> readAllPages(
         recordClass: Class<T>,
         start: Instant,
-        end: Instant
+        end: Instant,
+        sourcePackage: String? = null,
+        maxPages: Int? = null
     ): List<T> {
         val manager = appContext.getSystemService(HealthConnectManager::class.java)
             ?: return emptyList()
@@ -935,19 +1335,24 @@ class HealthConnectHabitSyncManager(
 
         val all = mutableListOf<T>()
         var pageToken: Long? = null
+        var pagesRead = 0
 
         do {
             val builder = ReadRecordsRequestUsingFilters.Builder(recordClass)
                 .setTimeRangeFilter(timeFilter)
                 .setPageSize(1000)
+            if (sourcePackage != null) {
+                builder.addDataOrigins(DataOrigin.Builder().setPackageName(sourcePackage).build())
+            }
             if (pageToken != null) {
                 builder.setPageToken(pageToken)
             }
 
             val response = readPage(manager, builder.build())
             all.addAll(response.records)
+            pagesRead++
             val next = response.nextPageToken
-            pageToken = if (next > 0L) next else null
+            pageToken = if (next > 0L && (maxPages == null || pagesRead < maxPages)) next else null
         } while (pageToken != null)
 
         return all
@@ -984,6 +1389,29 @@ class HealthConnectHabitSyncManager(
      */
     private object MindfulnessReader {
         @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+        suspend fun discoverPackageCounts(
+            syncManager: HealthConnectHabitSyncManager,
+            startInstant: Instant,
+            endInstant: Instant
+        ): Map<String, Int?> {
+            val counts = mutableMapOf<String, Int?>()
+            val records = syncManager.readAllPages(
+                recordClass = MindfulnessSessionRecord::class.java,
+                start = startInstant,
+                end = endInstant,
+                sourcePackage = null,
+                maxPages = MAX_DISCOVERY_PAGES
+            )
+            for (record in records) {
+                val pkg = record.metadata.dataOrigin.packageName
+                if (pkg.isNotBlank()) {
+                    counts[pkg] = (counts[pkg] ?: 0) + 1
+                }
+            }
+            return counts
+        }
+
+        @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
         suspend fun readMinutesByDate(
             syncManager: HealthConnectHabitSyncManager,
             manager: HealthConnectManager,
@@ -991,21 +1419,28 @@ class HealthConnectHabitSyncManager(
             endDate: LocalDate,
             startInstant: Instant,
             endInstant: Instant,
-            zone: ZoneId
+            zone: ZoneId,
+            sourcePackage: String? = null
         ): Map<Long, Double> {
             val aggregated = try {
                 syncManager.aggregateDailyPeriod(
                     manager = manager,
                     startDate = startDate,
                     endDate = endDate,
-                    aggregationType = MindfulnessSessionRecord.MINDFULNESS_DURATION_TOTAL
+                    aggregationType = MindfulnessSessionRecord.MINDFULNESS_DURATION_TOTAL,
+                    sourcePackage = sourcePackage
                 ) { millis -> millis / MILLIS_PER_MINUTE }
             } catch (_: Exception) {
                 emptyMap()
             }
             if (aggregated.isNotEmpty()) return aggregated
 
-            val records = syncManager.readAllPages(MindfulnessSessionRecord::class.java, startInstant, endInstant)
+            val records = syncManager.readAllPages(
+                recordClass = MindfulnessSessionRecord::class.java,
+                start = startInstant,
+                end = endInstant,
+                sourcePackage = sourcePackage
+            )
             if (records.isEmpty()) return emptyMap()
             return records
                 .groupBy { record ->
@@ -1024,6 +1459,8 @@ class HealthConnectHabitSyncManager(
 
     companion object {
         private const val THROTTLE_MILLIS = 60_000L
+        private const val MAX_RESYNC_DAYS = 1095
+        private const val MAX_DISCOVERY_PAGES = 3
         private const val SMALL_CALORIES_PER_KCAL = 1000.0
         private const val METERS_PER_MILE = 1609.344
         private const val US_FL_OZ_PER_LITER = 33.8140227

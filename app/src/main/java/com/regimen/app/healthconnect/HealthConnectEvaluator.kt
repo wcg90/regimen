@@ -14,7 +14,14 @@ import kotlin.math.roundToInt
 data class HcWeightSample(
     val date: LocalDate,
     val timeMillis: Long,
-    val grams: Double
+    val grams: Double,
+    val sourcePackage: String? = null
+)
+
+data class WeightRecordSample(
+    val timeMillis: Long,
+    val grams: Double,
+    val sourcePackage: String? = null
 )
 
 data class HcStepsSample(
@@ -36,7 +43,8 @@ data class ExerciseSessionSample(
     val subtypes: Set<WorkoutSubtype>,
     val durationMinutes: Double,
     val startMillis: Long? = null,
-    val endMillis: Long? = null
+    val endMillis: Long? = null,
+    val sourcePackage: String? = null
 )
 
 data class DailyNutritionTotals(
@@ -54,6 +62,7 @@ data class DailyBloodGlucose(
 
 data class HealthConnectDailyData(
     val weightSamplesByDate: Map<Long, List<Pair<Long, Double>>> = emptyMap(),
+    val weightRecordsByDate: Map<Long, List<WeightRecordSample>> = emptyMap(),
     val stepsByDate: Map<Long, Long> = emptyMap(),
     val exerciseSessionsByDate: Map<Long, List<ExerciseSessionSample>> = emptyMap(),
     val bloodPressureReadingsByDate: Map<Long, Int> = emptyMap(),
@@ -304,6 +313,16 @@ object HealthConnectEvaluator {
     ): HcDailyEvaluation? {
         val data = HealthConnectDailyData(
             weightSamplesByDate = weights.groupBy({ it.date.toEpochDay() }, { it.timeMillis to it.grams }),
+            weightRecordsByDate = weights.groupBy(
+                keySelector = { it.date.toEpochDay() },
+                valueTransform = {
+                    WeightRecordSample(
+                        timeMillis = it.timeMillis,
+                        grams = it.grams,
+                        sourcePackage = it.sourcePackage
+                    )
+                }
+            ),
             stepsByDate = steps.groupBy { it.date.toEpochDay() }
                 .mapValues { (_, items) -> items.sumOf { it.count } },
             exerciseSessionsByDate = walks.groupBy(
@@ -320,14 +339,69 @@ object HealthConnectEvaluator {
         return evaluate(habit, date.toEpochDay(), data)
     }
 
+    fun normalizeSourcePackage(raw: String?): String? =
+        raw?.trim()?.takeIf { it.isNotEmpty() }
+
+    fun filterWeightSamplesForHabit(
+        habit: Habit,
+        samples: List<WeightRecordSample>
+    ): List<WeightRecordSample> {
+        val allowedSource = normalizeSourcePackage(habit.healthConnectSourcePackage)
+            ?: return samples
+        return samples.filter { normalizeSourcePackage(it.sourcePackage) == allowedSource }
+    }
+
+    fun shouldRemoveStaleHealthConnectLog(existingLog: HabitLog?): Boolean {
+        return existingLog != null &&
+            existingLog.source == HabitLogSource.HEALTH_CONNECT &&
+            !existingLog.skipped
+    }
+
+    fun shouldResyncHabitAfterEdit(
+        previous: Habit?,
+        updated: Habit
+    ): Boolean {
+        if (previous == null || updated.isArchived || updated.healthConnectMetric == HealthConnectMetric.NONE) {
+            return false
+        }
+        return previous.healthConnectMetric != updated.healthConnectMetric ||
+            previous.healthConnectSubtype != updated.healthConnectSubtype ||
+            normalizeSourcePackage(previous.healthConnectSourcePackage) !=
+            normalizeSourcePackage(updated.healthConnectSourcePackage) ||
+            previous.comparisonMode != updated.comparisonMode ||
+            previous.targetValue != updated.targetValue ||
+            previous.unit != updated.unit ||
+            previous.type != updated.type
+    }
+
+    fun resolveSourceDisplayName(
+        packageName: String,
+        resolvedAppLabel: String? = null
+    ): String {
+        val cleanLabel = resolvedAppLabel?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanLabel != null) return cleanLabel
+        return KNOWN_SOURCE_LABELS[packageName] ?: packageName
+    }
+
     private fun evaluateWeight(
         habit: Habit,
         dateEpochDay: Long,
         data: HealthConnectDailyData
     ): HcDailyEvaluation? {
-        val latest = data.weightSamplesByDate[dateEpochDay]
-            ?.maxByOrNull { it.first } ?: return null
-        val grams = latest.second
+        val grams = if (data.weightRecordsByDate.containsKey(dateEpochDay)) {
+            val filtered = filterWeightSamplesForHabit(
+                habit = habit,
+                samples = data.weightRecordsByDate[dateEpochDay].orEmpty()
+            )
+            filtered.maxByOrNull { it.timeMillis }?.grams ?: return null
+        } else {
+            if (normalizeSourcePackage(habit.healthConnectSourcePackage) != null) {
+                return null
+            }
+            data.weightSamplesByDate[dateEpochDay]
+                ?.maxByOrNull { it.first }
+                ?.second ?: return null
+        }
         if (habit.type == HabitType.NUMERIC) {
             val usePounds = habit.unit?.trim()?.lowercase()?.startsWith("lb") == true
             val raw = if (usePounds) grams / GRAMS_PER_LB else grams / GRAMS_PER_KG
@@ -381,7 +455,13 @@ object HealthConnectEvaluator {
         data: HealthConnectDailyData,
         forcedSubtype: WorkoutSubtype
     ): HcDailyEvaluation? {
-        val sessions = data.exerciseSessionsByDate[dateEpochDay].orEmpty()
+        val allowedSource = normalizeSourcePackage(habit.healthConnectSourcePackage)
+        val sessions = data.exerciseSessionsByDate[dateEpochDay]
+            .orEmpty()
+            .let { list ->
+                if (allowedSource == null) list
+                else list.filter { normalizeSourcePackage(it.sourcePackage) == allowedSource }
+            }
         val matching = if (forcedSubtype == WorkoutSubtype.ANY) {
             sessions
         } else {
@@ -521,4 +601,26 @@ object HealthConnectEvaluator {
     private fun roundOneDecimal(value: Double): Double = (value * 10.0).roundToInt() / 10.0
 
     private fun roundTwoDecimals(value: Double): Double = (value * 100.0).roundToInt() / 100.0
+
+    private val KNOWN_SOURCE_LABELS = mapOf(
+        "com.fitbit.FitbitMobile" to "Fitbit",
+        "com.withings.wiscale2" to "Withings",
+        "com.google.android.apps.fitness" to "Google Fit",
+        "com.sec.android.app.shealth" to "Samsung Health",
+        "com.garmin.android.apps.connectmobile" to "Garmin Connect",
+        "com.myfitnesspal.android" to "MyFitnessPal",
+        "com.fitnow.loseit" to "Lose It!",
+        "com.sbs.strength" to "MacroFactor",
+        "com.cronometer.android.gold" to "Cronometer",
+        "com.hualai" to "Wyze",
+        "com.qingniu.renpho" to "Renpho",
+        "com.ouraring.oura" to "Oura",
+        "com.whoop.android" to "WHOOP",
+        "com.strava" to "Strava",
+        "com.onepeloton.callisto" to "Peloton",
+        "com.getsomeheadspace.android" to "Headspace",
+        "com.calm.android" to "Calm",
+        "org.wakingup.android" to "Waking Up",
+        "android" to "Android System"
+    )
 }

@@ -1,11 +1,14 @@
 package com.regimen.app.healthconnect
 
 import com.regimen.app.data.entity.Habit
+import com.regimen.app.data.entity.HabitLog
+import com.regimen.app.data.model.HabitLogSource
 import com.regimen.app.data.model.HabitType
 import com.regimen.app.data.model.HealthConnectMetric
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -184,5 +187,131 @@ class HealthConnectSyncCoordinatorTest {
                 lastSyncErrors = emptyMap()
             )
         )
+    }
+
+    @Test
+    fun resyncPrunesStaleHealthConnectLogsWhilePreservingManualAndSkippedLogs() = runBlocking {
+        val weighIn = Habit(
+            id = 7L,
+            name = "Weigh in",
+            type = HabitType.YES_NO,
+            healthConnectMetric = HealthConnectMetric.WEIGHT,
+            healthConnectSourcePackage = "com.fitbit.FitbitMobile"
+        )
+        val day1 = day
+        val day2 = day.plusDays(1)
+        val day3 = day.plusDays(2)
+        val day4 = day.plusDays(3)
+
+        val logStore = mutableMapOf(
+            day1.toEpochDay() to HabitLog(1L, 7L, day1.toEpochDay(), 1.0, true, false, HabitLogSource.HEALTH_CONNECT),
+            day2.toEpochDay() to HabitLog(2L, 7L, day2.toEpochDay(), 1.0, true, false, HabitLogSource.HEALTH_CONNECT),
+            day3.toEpochDay() to HabitLog(3L, 7L, day3.toEpochDay(), 1.0, true, false, HabitLogSource.MANUAL),
+            day4.toEpochDay() to HabitLog(4L, 7L, day4.toEpochDay(), 0.0, false, true, HabitLogSource.HEALTH_CONNECT)
+        )
+
+        val dailyData = HealthConnectDailyData(
+            weightRecordsByDate = mapOf(
+                day1.toEpochDay() to listOf(
+                    WeightRecordSample(1_000L, 102_500.0, "com.fitbit.FitbitMobile")
+                ),
+                day2.toEpochDay() to listOf(
+                    WeightRecordSample(2_000L, 104_700.0, "com.example.echoapp")
+                ),
+                day3.toEpochDay() to listOf(
+                    WeightRecordSample(3_000L, 104_700.0, "com.example.echoapp")
+                )
+            )
+        )
+
+        val outcome = HealthConnectSyncCoordinator.evaluateHabitsIsolated(
+            habits = listOf(weighIn),
+            startDate = day1,
+            endDate = day4,
+            hasPermission = { true },
+            isMetricSupported = { true },
+            metricErrors = emptyMap(),
+            evaluateDay = { habit, epochDay ->
+                HealthConnectEvaluator.evaluate(habit, epochDay, dailyData)
+            },
+            applyEvaluation = { eval ->
+                val existing = logStore[eval.dateEpochDay]
+                if (!HealthConnectEvaluator.shouldApplyHealthConnectUpdate(existing, eval)) {
+                    false
+                } else {
+                    logStore[eval.dateEpochDay] = HabitLog(
+                        id = existing?.id ?: 99L,
+                        habitId = eval.habitId,
+                        dateEpochDay = eval.dateEpochDay,
+                        value = eval.value,
+                        completed = eval.completed,
+                        skipped = false,
+                        source = HabitLogSource.HEALTH_CONNECT
+                    )
+                    true
+                }
+            },
+            removeStaleLog = { _, epochDay ->
+                val existing = logStore[epochDay]
+                if (HealthConnectEvaluator.shouldRemoveStaleHealthConnectLog(existing)) {
+                    logStore.remove(epochDay)
+                    true
+                } else {
+                    false
+                }
+            }
+        )
+
+        assertEquals(setOf(7L), outcome.summary.succeededHabitIds)
+        assertEquals(setOf(7L), outcome.updatedHabitIds)
+        assertEquals(0, outcome.summary.logsSynced)
+        assertEquals(1, outcome.summary.logsRemoved)
+        // Qualifying Fitbit HC log stays.
+        assertTrue(logStore.containsKey(day1.toEpochDay()))
+        // Echoed secondary-app HC log removed.
+        assertFalse(logStore.containsKey(day2.toEpochDay()))
+        // Manual log preserved even with no qualifying Fitbit record.
+        assertEquals(HabitLogSource.MANUAL, logStore[day3.toEpochDay()]?.source)
+        assertTrue(logStore[day3.toEpochDay()]?.completed == true)
+        // Skipped HC log preserved.
+        assertTrue(logStore[day4.toEpochDay()]?.skipped == true)
+    }
+
+    @Test
+    fun staleHealthConnectLogsAreNotRemovedOnReadErrorOrMissingPermission() = runBlocking {
+        val weighIn = Habit(7L, "Weigh in", HabitType.YES_NO, healthConnectMetric = HealthConnectMetric.WEIGHT)
+        val removedDays = mutableListOf<Long>()
+
+        HealthConnectSyncCoordinator.evaluateHabitsIsolated(
+            habits = listOf(weighIn),
+            startDate = day,
+            endDate = day.plusDays(2),
+            hasPermission = { true },
+            isMetricSupported = { true },
+            metricErrors = mapOf(HealthConnectMetric.WEIGHT to IllegalStateException("HC unavailable")),
+            evaluateDay = { _, _ -> null },
+            applyEvaluation = { false },
+            removeStaleLog = { _, epochDay ->
+                removedDays.add(epochDay)
+                true
+            }
+        )
+        assertTrue(removedDays.isEmpty())
+
+        HealthConnectSyncCoordinator.evaluateHabitsIsolated(
+            habits = listOf(weighIn),
+            startDate = day,
+            endDate = day.plusDays(2),
+            hasPermission = { false },
+            isMetricSupported = { true },
+            metricErrors = emptyMap(),
+            evaluateDay = { _, _ -> null },
+            applyEvaluation = { false },
+            removeStaleLog = { _, epochDay ->
+                removedDays.add(epochDay)
+                true
+            }
+        )
+        assertTrue(removedDays.isEmpty())
     }
 }
