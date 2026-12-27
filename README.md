@@ -1,5 +1,9 @@
 # Regimen
 
+[![Build & Release](https://github.com/wcg90/regimen/actions/workflows/build-apk.yml/badge.svg)](https://github.com/wcg90/regimen/actions/workflows/build-apk.yml)
+[![Latest Release](https://img.shields.io/github/v/release/wcg90/regimen?label=release)](https://github.com/wcg90/regimen/releases/latest)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+
 Offline-first Android medication and habit tracker with Health Connect sync, built with Kotlin, Jetpack Compose, and Material 3.
 
 ## Features
