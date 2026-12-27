@@ -2,6 +2,7 @@ package com.regimen.app
 
 import android.app.Application
 import com.regimen.app.alarms.NotificationHelper
+import com.regimen.app.feedback.LocalCrashReporter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -15,6 +16,7 @@ class RegimenApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        LocalCrashReporter.install(this)
         container = AppContainer(this)
         NotificationHelper.ensureChannel(this)
         container.alarmScheduler.scheduleMidnightRollover()

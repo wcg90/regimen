@@ -545,6 +545,16 @@ fun SettingsScreen(
                     }
                 }
             }
+
+            item {
+                OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(16.dp)
+                    ) {
+                        FeedbackSupportContent(showHeaderTitle = true)
+                    }
+                }
+            }
         }
     }
 
