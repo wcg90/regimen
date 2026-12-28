@@ -1,3 +1,3 @@
-- Groups habit reminders scheduled for the same time slot into a single notification, matching medication reminders.
-- Adds an expandable list of remaining habits, Done All for yes/no routines, and one-tap slot snoozing.
-- Automatically updates or dismisses active habit notifications as habits are completed, skipped, edited, or synced via Health Connect.
+- Adds Skip All to grouped habit reminder notifications so you can skip an entire time slot in one tap when traveling or off-routine.
+- Fixes an issue where tapping Done or Skip on a single-habit reminder after midnight could leave the notification open.
+- Expands backup compatibility tests across schema versions v1 through v7.

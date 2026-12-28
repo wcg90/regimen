@@ -301,7 +301,7 @@ object HabitReminderHelper {
                 HabitSlotPrimaryAction.OPEN_HABITS
             },
             snoozeActionLabel = if (canSnooze) "Snooze ${safeSnooze}m" else null,
-            skipActionLabel = null
+            skipActionLabel = "Skip All"
         )
     }
 }

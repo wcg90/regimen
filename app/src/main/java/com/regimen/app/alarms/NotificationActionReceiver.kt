@@ -82,24 +82,21 @@ class NotificationActionReceiver : BroadcastReceiver() {
                                 nowMillis = nowMillis
                             )
                             container.alarmScheduler.onHabitResolvedForToday(habitId, dateEpochDay)
+                            if (slotBlock != null && slotMinutes >= 0) {
+                                container.alarmScheduler.syncHabitSlotNotification(
+                                    database = db,
+                                    dateEpochDay = dateEpochDay,
+                                    timeMinutes = slotMinutes
+                                )
+                            }
                             RegimenWidgetUpdater.refreshAll(context)
                         } else if (slotBlock != null && slotMinutes >= 0) {
-                            val targetDate = LocalDate.ofEpochDay(dateEpochDay)
-                            val weekStart = targetDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-                            val weekEnd = weekStart.plusDays(6)
-                            val settings = container.reminderPreferences.getSettings()
-                            val allHabits = db.habitDao().getAll()
-                            val weekLogs = db.habitLogDao().getLogsInRange(
-                                startEpochDay = weekStart.toEpochDay(),
-                                endEpochDay = weekEnd.toEpochDay()
-                            )
-                            val pending = HabitReminderHelper.findPendingHabitsForSlot(
-                                habits = allHabits,
-                                weekLogs = weekLogs,
-                                date = targetDate,
-                                timeBlock = slotBlock,
-                                timeMinutes = slotMinutes,
-                                reminderSettings = settings
+                            val pending = resolvePendingHabitsForSlot(
+                                db = db,
+                                settings = container.reminderPreferences.getSettings(),
+                                dateEpochDay = dateEpochDay,
+                                slotBlock = slotBlock,
+                                slotMinutes = slotMinutes
                             )
                             val yesNoIds = pending
                                 .filter { it.habit.type == HabitType.YES_NO }
@@ -121,18 +118,51 @@ class NotificationActionReceiver : BroadcastReceiver() {
                     }
 
                     AlarmConstants.ACTION_HABIT_NOTIFICATION_SKIP -> {
+                        val dateEpochDay = if (epochDayExtra != Long.MIN_VALUE) {
+                            epochDayExtra
+                        } else {
+                            Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate().toEpochDay()
+                        }
                         if (habitId > 0L) {
-                            val dateEpochDay = if (epochDayExtra != Long.MIN_VALUE) {
-                                epochDayExtra
-                            } else {
-                                Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate().toEpochDay()
-                            }
                             container.repository.skipHabitForDate(
                                 habitId = habitId,
                                 dateEpochDay = dateEpochDay,
                                 nowMillis = nowMillis
                             )
                             container.alarmScheduler.onHabitResolvedForToday(habitId, dateEpochDay)
+                            if (slotBlock != null && slotMinutes >= 0) {
+                                container.alarmScheduler.syncHabitSlotNotification(
+                                    database = db,
+                                    dateEpochDay = dateEpochDay,
+                                    timeMinutes = slotMinutes
+                                )
+                            }
+                            RegimenWidgetUpdater.refreshAll(context)
+                        } else if (slotBlock != null && slotMinutes >= 0) {
+                            val pendingIds = resolvePendingHabitsForSlot(
+                                db = db,
+                                settings = container.reminderPreferences.getSettings(),
+                                dateEpochDay = dateEpochDay,
+                                slotBlock = slotBlock,
+                                slotMinutes = slotMinutes
+                            ).map { it.habit.id }
+                            if (pendingIds.isNotEmpty()) {
+                                container.repository.skipHabitsForDate(
+                                    habitIds = pendingIds,
+                                    dateEpochDay = dateEpochDay,
+                                    nowMillis = nowMillis
+                                )
+                            }
+                            container.alarmScheduler.cancelHabitSlotSnoozeAndNotification(
+                                dateEpochDay = dateEpochDay,
+                                timeBlock = slotBlock,
+                                timeMinutes = slotMinutes
+                            )
+                            container.reminderPreferences.clearHabitSlotSnoozeCount(
+                                dateEpochDay = dateEpochDay,
+                                timeBlock = slotBlock,
+                                timeMinutes = slotMinutes
+                            )
                             RegimenWidgetUpdater.refreshAll(context)
                         }
                     }
@@ -332,6 +362,31 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 pendingResult.finish()
             }
         }
+    }
+
+    private suspend fun resolvePendingHabitsForSlot(
+        db: com.regimen.app.data.RegimenDatabase,
+        settings: ReminderSettings,
+        dateEpochDay: Long,
+        slotBlock: TimeBlock,
+        slotMinutes: Int
+    ): List<PendingHabitReminder> {
+        val targetDate = LocalDate.ofEpochDay(dateEpochDay)
+        val weekStart = targetDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+        val weekEnd = weekStart.plusDays(6)
+        val allHabits = db.habitDao().getAll()
+        val weekLogs = db.habitLogDao().getLogsInRange(
+            startEpochDay = weekStart.toEpochDay(),
+            endEpochDay = weekEnd.toEpochDay()
+        )
+        return HabitReminderHelper.findPendingHabitsForSlot(
+            habits = allHabits,
+            weekLogs = weekLogs,
+            date = targetDate,
+            timeBlock = slotBlock,
+            timeMinutes = slotMinutes,
+            reminderSettings = settings
+        )
     }
 
     private suspend fun resolveSlotTargets(

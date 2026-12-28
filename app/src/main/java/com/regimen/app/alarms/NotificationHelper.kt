@@ -547,7 +547,9 @@ object NotificationHelper {
         copy.skipActionLabel?.let { skipLabel ->
             val skipIntent = Intent(context, NotificationActionReceiver::class.java).apply {
                 action = AlarmConstants.ACTION_HABIT_NOTIFICATION_SKIP
-                putExtra(AlarmConstants.EXTRA_HABIT_ID, pendingHabits.first().habit.id)
+                if (pendingHabits.size == 1) {
+                    putExtra(AlarmConstants.EXTRA_HABIT_ID, pendingHabits.first().habit.id)
+                }
                 putExtra(AlarmConstants.EXTRA_DATE_EPOCH_DAY, dateEpochDay)
                 putExtra(AlarmConstants.EXTRA_TIME_BLOCK, timeBlock.name)
                 putExtra(AlarmConstants.EXTRA_TIME_MINUTES, timeMinutes)

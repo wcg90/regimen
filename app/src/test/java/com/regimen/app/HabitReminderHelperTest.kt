@@ -267,7 +267,7 @@ class HabitReminderHelperTest {
         assertEquals("Log", singleNumeric.primaryActionLabel)
         assertEquals("Skip", singleNumeric.skipActionLabel)
 
-        // Multiple all YES_NO -> Done All, no Skip All
+        // Multiple all YES_NO -> Done All + Skip All
         val multiYesNo = HabitReminderHelper.formatSlotCopy(
             timeBlock = TimeBlock.MORNING,
             pendingHabits = listOf(PendingHabitReminder(yesNo1, 0.0), PendingHabitReminder(yesNo2, 0.0)),
@@ -279,7 +279,7 @@ class HabitReminderHelperTest {
         assertEquals(HabitSlotPrimaryAction.DONE_ALL, multiYesNo.primaryAction)
         assertEquals("Done All", multiYesNo.primaryActionLabel)
         assertEquals("Snooze 15m", multiYesNo.snoozeActionLabel)
-        assertNull(multiYesNo.skipActionLabel)
+        assertEquals("Skip All", multiYesNo.skipActionLabel)
         assertEquals(listOf("Meditate", "Stretch"), multiYesNo.expandedLines)
 
         // Multiple mixed -> Open, shows numeric progress, capped at 5 + "+2 more" for 7 habits
@@ -303,10 +303,78 @@ class HabitReminderHelperTest {
         assertEquals(HabitSlotPrimaryAction.OPEN_HABITS, multiMixedCapped.primaryAction)
         assertEquals("Open", multiMixedCapped.primaryActionLabel)
         assertNull(multiMixedCapped.snoozeActionLabel)
-        assertNull(multiMixedCapped.skipActionLabel)
+        assertEquals("Skip All", multiMixedCapped.skipActionLabel)
         assertTrue(multiMixedCapped.body.contains("Final snooze"))
         assertEquals(6, multiMixedCapped.expandedLines.size)
         assertEquals("Steps (3200 / 8000 steps)", multiMixedCapped.expandedLines[2])
         assertEquals("+2 more", multiMixedCapped.expandedLines.last())
+    }
+
+    @Test
+    fun slotCopyAndSkipTodayRespectSnoozeCapAndNextDayRecovery() {
+        val settings = ReminderSettings()
+        val morning = settings.defaultMinutesFor(TimeBlock.MORNING)
+        val today = LocalDate.of(2026, 12, 28)
+        val tomorrow = today.plusDays(1)
+        val habitA = Habit(id = 1L, name = "Meditate", type = HabitType.YES_NO, reminderTimeMinutes = morning)
+        val habitB = Habit(
+            id = 2L,
+            name = "Water",
+            type = HabitType.NUMERIC,
+            targetValue = 64.0,
+            unit = "oz",
+            reminderTimeMinutes = morning
+        )
+        val pending = listOf(PendingHabitReminder(habitA, 0.0), PendingHabitReminder(habitB, 16.0))
+
+        val midSnooze = HabitReminderHelper.formatSlotCopy(
+            timeBlock = TimeBlock.MORNING,
+            pendingHabits = pending,
+            snoozeMinutes = 10,
+            snoozeCount = 2,
+            isSnoozed = true,
+            maxSnoozeCount = 3
+        )
+        assertTrue(midSnooze.body.endsWith("• Snoozed (2/3)"))
+        assertEquals("Snooze 10m", midSnooze.snoozeActionLabel)
+        assertEquals("Skip All", midSnooze.skipActionLabel)
+
+        val cappedSnooze = HabitReminderHelper.formatSlotCopy(
+            timeBlock = TimeBlock.MORNING,
+            pendingHabits = pending,
+            snoozeMinutes = 10,
+            snoozeCount = 3,
+            isSnoozed = true,
+            maxSnoozeCount = 3
+        )
+        assertTrue(cappedSnooze.body.endsWith("• Final snooze (3/3)"))
+        assertNull(cappedSnooze.snoozeActionLabel)
+        assertEquals("Skip All", cappedSnooze.skipActionLabel)
+
+        val skippedTodayLogs = listOf(
+            HabitLog(10L, 1L, today.toEpochDay(), value = 0.0, completed = false, skipped = true),
+            HabitLog(11L, 2L, today.toEpochDay(), value = 0.0, completed = false, skipped = true)
+        )
+        assertTrue(
+            HabitReminderHelper.findPendingHabitsForSlot(
+                habits = listOf(habitA, habitB),
+                weekLogs = skippedTodayLogs,
+                date = today,
+                timeBlock = TimeBlock.MORNING,
+                timeMinutes = morning,
+                reminderSettings = settings
+            ).isEmpty()
+        )
+        assertEquals(
+            listOf(1L, 2L),
+            HabitReminderHelper.findPendingHabitsForSlot(
+                habits = listOf(habitA, habitB),
+                weekLogs = skippedTodayLogs,
+                date = tomorrow,
+                timeBlock = TimeBlock.MORNING,
+                timeMinutes = morning,
+                reminderSettings = settings
+            ).map { it.habit.id }
+        )
     }
 }

@@ -337,7 +337,7 @@ class BackupPayloadTest {
     }
 
     @Test
-    fun v1ThroughV4BackupFixturesRoundTripThroughV5WithoutDataLoss() {
+    fun v1ThroughV6BackupFixturesRoundTripThroughCurrentVersionWithoutDataLoss() {
         val fixtures = listOf(
             // v1: medications, schedules, and med logs only
             """
@@ -501,6 +501,206 @@ class BackupPayloadTest {
                     }
                   ]
                 }
+            """.trimIndent(),
+            // v5: adds healthConnectSubtype and comparisonMode, still lacks createdAt on medications and healthConnectSourcePackage on habits
+            """
+                {
+                  "schemaVersion": 5,
+                  "exportedAt": 1796900000000,
+                  "medications": [
+                    {
+                      "id": 51,
+                      "name": "Lisinopril",
+                      "currentDosage": "20",
+                      "unit": "mg",
+                      "isPrn": false,
+                      "pillCount": 5.0,
+                      "refillThreshold": 7.0,
+                      "isActive": true
+                    },
+                    {
+                      "id": 52,
+                      "name": "Ibuprofen",
+                      "currentDosage": "400",
+                      "unit": "mg",
+                      "isPrn": true,
+                      "pillCount": 14.0,
+                      "refillThreshold": 4.0,
+                      "isActive": true
+                    }
+                  ],
+                  "schedules": [
+                    {
+                      "id": 511,
+                      "medId": 51,
+                      "timeBlock": "MORNING",
+                      "timeMinutes": 510,
+                      "daysOfWeekMask": 127,
+                      "nagIntervalMinutes": 15
+                    }
+                  ],
+                  "logs": [
+                    {
+                      "id": 5001,
+                      "medId": 51,
+                      "scheduleId": 511,
+                      "scheduledFor": 1796810000000,
+                      "loggedAt": 1796810060000,
+                      "status": "TAKEN",
+                      "dosageSnapshot": "20 mg",
+                      "quantityTaken": 1.0
+                    },
+                    {
+                      "id": 5002,
+                      "medId": 52,
+                      "scheduleId": null,
+                      "scheduledFor": 1796820000000,
+                      "loggedAt": 1796820000000,
+                      "status": "TAKEN",
+                      "dosageSnapshot": "400 mg",
+                      "quantityTaken": 1.0
+                    }
+                  ],
+                  "habits": [
+                    {
+                      "id": 51,
+                      "name": "Yoga",
+                      "type": "NUMERIC",
+                      "targetValue": 30.0,
+                      "unit": "min",
+                      "frequencyType": "DAILY",
+                      "frequencyTarget": 1,
+                      "healthConnectMetric": "WORKOUT",
+                      "sortOrder": 0,
+                      "isArchived": false,
+                      "createdAt": 1796300000000,
+                      "reminderTimeMinutes": 510,
+                      "healthConnectSubtype": "YOGA",
+                      "comparisonMode": "AT_LEAST"
+                    },
+                    {
+                      "id": 52,
+                      "name": "Calorie Budget",
+                      "type": "NUMERIC",
+                      "targetValue": 2100.0,
+                      "unit": "kcal",
+                      "frequencyType": "DAILY",
+                      "frequencyTarget": 1,
+                      "healthConnectMetric": "NUTRITION",
+                      "sortOrder": 1,
+                      "isArchived": false,
+                      "createdAt": 1796310000000,
+                      "reminderTimeMinutes": null,
+                      "healthConnectSubtype": "CALORIES_KCAL",
+                      "comparisonMode": "AT_MOST"
+                    }
+                  ],
+                  "habitLogs": [
+                    {
+                      "id": 501,
+                      "habitId": 51,
+                      "dateEpochDay": 20798,
+                      "value": 35.0,
+                      "completed": true,
+                      "skipped": false,
+                      "source": "HEALTH_CONNECT",
+                      "updatedAt": 1796890000000
+                    },
+                    {
+                      "id": 502,
+                      "habitId": 52,
+                      "dateEpochDay": 20798,
+                      "value": 0.0,
+                      "completed": false,
+                      "skipped": true,
+                      "source": "MANUAL",
+                      "updatedAt": 1796895000000
+                    }
+                  ]
+                }
+            """.trimIndent(),
+            // v6: adds createdAt on medications, still lacks healthConnectSourcePackage on habits
+            """
+                {
+                  "schemaVersion": 6,
+                  "exportedAt": 1797000000000,
+                  "medications": [
+                    {
+                      "id": 61,
+                      "name": "Metformin",
+                      "currentDosage": "500",
+                      "unit": "mg",
+                      "isPrn": false,
+                      "pillCount": 20.0,
+                      "refillThreshold": 7.0,
+                      "isActive": true,
+                      "createdAt": 1796750000000
+                    },
+                    {
+                      "id": 62,
+                      "name": "Melatonin",
+                      "currentDosage": "3",
+                      "unit": "mg",
+                      "isPrn": true,
+                      "pillCount": 30.0,
+                      "refillThreshold": 5.0,
+                      "isActive": true,
+                      "createdAt": null
+                    }
+                  ],
+                  "schedules": [
+                    {
+                      "id": 611,
+                      "medId": 61,
+                      "timeBlock": "EVENING",
+                      "timeMinutes": 1080,
+                      "daysOfWeekMask": 127,
+                      "nagIntervalMinutes": 10
+                    }
+                  ],
+                  "logs": [
+                    {
+                      "id": 6001,
+                      "medId": 61,
+                      "scheduleId": 611,
+                      "scheduledFor": 1796910000000,
+                      "loggedAt": 1796910030000,
+                      "status": "TAKEN",
+                      "dosageSnapshot": "500 mg",
+                      "quantityTaken": 1.0
+                    }
+                  ],
+                  "habits": [
+                    {
+                      "id": 61,
+                      "name": "Morning Run",
+                      "type": "NUMERIC",
+                      "targetValue": 25.0,
+                      "unit": "min",
+                      "frequencyType": "X_PER_WEEK",
+                      "frequencyTarget": 3,
+                      "healthConnectMetric": "WORKOUT",
+                      "sortOrder": 0,
+                      "isArchived": false,
+                      "createdAt": 1796400000000,
+                      "reminderTimeMinutes": 510,
+                      "healthConnectSubtype": "RUNNING",
+                      "comparisonMode": "AT_LEAST"
+                    }
+                  ],
+                  "habitLogs": [
+                    {
+                      "id": 601,
+                      "habitId": 61,
+                      "dateEpochDay": 20799,
+                      "value": 30.0,
+                      "completed": true,
+                      "skipped": false,
+                      "source": "HEALTH_CONNECT",
+                      "updatedAt": 1796990000000
+                    }
+                  ]
+                }
             """.trimIndent()
         )
 
@@ -509,8 +709,11 @@ class BackupPayloadTest {
             val parsed = BackupPayload.fromJson(fixtureJson)
             assertEquals(expectedVersion, parsed.schemaVersion)
             parsed.habits.forEach { habit ->
-                assertEquals(HabitComparisonMode.AT_LEAST, habit.comparisonMode)
-                assertNull(habit.healthConnectSubtype)
+                assertNull(habit.healthConnectSourcePackage)
+                if (expectedVersion <= 4) {
+                    assertEquals(HabitComparisonMode.AT_LEAST, habit.comparisonMode)
+                    assertNull(habit.healthConnectSubtype)
+                }
             }
             if (expectedVersion <= 3) {
                 parsed.habitLogs.forEach { log ->
@@ -520,6 +723,26 @@ class BackupPayloadTest {
             if (expectedVersion == 4) {
                 assertTrue(parsed.habitLogs.single().skipped)
             }
+            if (expectedVersion == 5) {
+                assertEquals(1_796_810_000_000L, parsed.medications[0].createdAt)
+                assertEquals(1_796_820_000_000L, parsed.medications[1].createdAt)
+                assertEquals(510, parsed.habits[0].reminderTimeMinutes)
+                assertEquals("YOGA", parsed.habits[0].healthConnectSubtype)
+                assertEquals(HabitComparisonMode.AT_LEAST, parsed.habits[0].comparisonMode)
+                assertNull(parsed.habits[1].reminderTimeMinutes)
+                assertEquals("CALORIES_KCAL", parsed.habits[1].healthConnectSubtype)
+                assertEquals(HabitComparisonMode.AT_MOST, parsed.habits[1].comparisonMode)
+                assertEquals(false, parsed.habitLogs[0].skipped)
+                assertEquals(true, parsed.habitLogs[1].skipped)
+            }
+            if (expectedVersion == 6) {
+                assertEquals(1_796_750_000_000L, parsed.medications[0].createdAt)
+                assertEquals(1_797_000_000_000L, parsed.medications[1].createdAt)
+                assertEquals(510, parsed.habits[0].reminderTimeMinutes)
+                assertEquals("RUNNING", parsed.habits[0].healthConnectSubtype)
+                assertEquals(HabitComparisonMode.AT_LEAST, parsed.habits[0].comparisonMode)
+                assertEquals(false, parsed.habitLogs.single().skipped)
+            }
 
             if (expectedVersion == 1) {
                 assertEquals(1_796_400_000_000L, parsed.medications.single().createdAt)
@@ -527,10 +750,10 @@ class BackupPayloadTest {
             if (expectedVersion == 2) {
                 assertEquals(1_796_600_000_000L, parsed.medications.single().createdAt)
             }
-            val upgradedToV6 = parsed.copy(schemaVersion = BackupPayload.CURRENT_SCHEMA_VERSION)
-            val reSerialized = BackupPayload.toJson(upgradedToV6)
+            val upgraded = parsed.copy(schemaVersion = BackupPayload.CURRENT_SCHEMA_VERSION)
+            val reSerialized = BackupPayload.toJson(upgraded)
             val roundTripped = BackupPayload.fromJson(reSerialized)
-            assertEquals(upgradedToV6, roundTripped)
+            assertEquals(upgraded, roundTripped)
         }
     }
 

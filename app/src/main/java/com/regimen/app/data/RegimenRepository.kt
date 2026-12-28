@@ -828,39 +828,52 @@ class RegimenRepository(
         dateEpochDay: Long,
         nowMillis: Long = System.currentTimeMillis()
     ) {
-        var resolvedToday = false
-        var reminderTimeMinutes: Int? = null
+        skipHabitsForDate(listOf(habitId), dateEpochDay, nowMillis)
+    }
+
+    suspend fun skipHabitsForDate(
+        habitIds: List<Long>,
+        dateEpochDay: Long,
+        nowMillis: Long = System.currentTimeMillis()
+    ) {
+        if (habitIds.isEmpty()) return
+        val affectedTimes = linkedSetOf<Int>()
+        val skippedIds = mutableListOf<Long>()
         database.withTransaction {
-            val habit = habitDao.getById(habitId) ?: return@withTransaction
-            reminderTimeMinutes = habit.reminderTimeMinutes
-            val existing = habitLogDao.getByHabitAndDate(habitId, dateEpochDay)
-            if (existing == null) {
-                habitLogDao.insert(
-                    HabitLog(
-                        habitId = habitId,
-                        dateEpochDay = dateEpochDay,
-                        value = 0.0,
-                        completed = false,
-                        skipped = true,
-                        source = HabitLogSource.MANUAL,
-                        updatedAt = nowMillis
+            for (habitId in habitIds) {
+                val habit = habitDao.getById(habitId) ?: continue
+                habit.reminderTimeMinutes?.let { affectedTimes.add(it) }
+                skippedIds.add(habitId)
+                val existing = habitLogDao.getByHabitAndDate(habitId, dateEpochDay)
+                if (existing == null) {
+                    habitLogDao.insert(
+                        HabitLog(
+                            habitId = habitId,
+                            dateEpochDay = dateEpochDay,
+                            value = 0.0,
+                            completed = false,
+                            skipped = true,
+                            source = HabitLogSource.MANUAL,
+                            updatedAt = nowMillis
+                        )
                     )
-                )
-            } else {
-                habitLogDao.update(
-                    existing.copy(
-                        completed = false,
-                        skipped = true,
-                        source = HabitLogSource.MANUAL,
-                        updatedAt = nowMillis
+                } else {
+                    habitLogDao.update(
+                        existing.copy(
+                            completed = false,
+                            skipped = true,
+                            source = HabitLogSource.MANUAL,
+                            updatedAt = nowMillis
+                        )
                     )
-                )
+                }
             }
-            resolvedToday = dateEpochDay == LocalDate.now().toEpochDay()
         }
-        if (resolvedToday) {
-            alarmCoordinator.onHabitResolvedForToday(habitId, dateEpochDay)
-            reminderTimeMinutes?.let { minutes ->
+        if (dateEpochDay == LocalDate.now().toEpochDay()) {
+            for (habitId in skippedIds) {
+                alarmCoordinator.onHabitResolvedForToday(habitId, dateEpochDay)
+            }
+            for (minutes in affectedTimes) {
                 alarmCoordinator.syncHabitSlotNotification(database, dateEpochDay, minutes)
             }
         }
