@@ -106,4 +106,34 @@ object AlarmConstants {
     fun habitSkipActionRequestCode(habitId: Long): Int = 50_000_000 + (habitId.toInt() * 10) + 2
 
     fun habitLogActionRequestCode(habitId: Long): Int = 50_000_000 + (habitId.toInt() * 10) + 3
+
+    fun habitSlotNotificationId(
+        dateEpochDay: Long,
+        timeBlock: TimeBlock,
+        timeMinutes: Int
+    ): Int {
+        val dayBucket = ((dateEpochDay % 366L) + 366L) % 366L
+        val safeMinutes = timeMinutes.coerceIn(0, 1439)
+        return 70_000_000 + ((dayBucket * 4L + timeBlock.ordinal) * 1440L + safeMinutes).toInt()
+    }
+
+    fun habitSlotSnoozeRequestCode(
+        timeBlock: TimeBlock,
+        timeMinutes: Int
+    ): Int {
+        val safeMinutes = timeMinutes.coerceIn(0, 1439)
+        return 80_000_000 + (timeBlock.ordinal * 1440 + safeMinutes)
+    }
+
+    fun habitSlotDoneActionRequestCode(slotNotificationId: Int): Int =
+        90_000_000 + (slotNotificationId - 70_000_000) * 4
+
+    fun habitSlotSnoozeActionRequestCode(slotNotificationId: Int): Int =
+        90_000_000 + (slotNotificationId - 70_000_000) * 4 + 1
+
+    fun habitSlotSkipActionRequestCode(slotNotificationId: Int): Int =
+        90_000_000 + (slotNotificationId - 70_000_000) * 4 + 2
+
+    fun habitSlotLogActionRequestCode(slotNotificationId: Int): Int =
+        90_000_000 + (slotNotificationId - 70_000_000) * 4 + 3
 }

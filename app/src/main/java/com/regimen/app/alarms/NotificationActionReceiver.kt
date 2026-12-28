@@ -4,15 +4,18 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.regimen.app.RegimenApplication
+import com.regimen.app.data.model.HabitType
 import com.regimen.app.data.model.TimeBlock
 import com.regimen.app.widget.RegimenWidgetUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.temporal.TemporalAdjusters
 
 class NotificationActionReceiver : BroadcastReceiver() {
 
@@ -33,7 +36,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
             AlarmConstants.ACTION_HABIT_NOTIFICATION_SNOOZE
         )
         if (isHabitAction) {
-            if (habitId <= 0L) return
+            if (habitId <= 0L && (timeBlockName == null || timeMinutes < 0)) return
         } else if (scheduleId <= 0L && (timeBlockName == null || timeMinutes < 0)) {
             return
         }
@@ -72,28 +75,66 @@ class NotificationActionReceiver : BroadcastReceiver() {
                         } else {
                             Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate().toEpochDay()
                         }
-                        container.repository.markHabitCompletedForDate(
-                            habitId = habitId,
-                            dateEpochDay = dateEpochDay,
-                            nowMillis = nowMillis
-                        )
-                        container.alarmScheduler.onHabitResolvedForToday(habitId, dateEpochDay)
-                        RegimenWidgetUpdater.refreshAll(context)
+                        if (habitId > 0L) {
+                            container.repository.markHabitCompletedForDate(
+                                habitId = habitId,
+                                dateEpochDay = dateEpochDay,
+                                nowMillis = nowMillis
+                            )
+                            container.alarmScheduler.onHabitResolvedForToday(habitId, dateEpochDay)
+                            RegimenWidgetUpdater.refreshAll(context)
+                        } else if (slotBlock != null && slotMinutes >= 0) {
+                            val targetDate = LocalDate.ofEpochDay(dateEpochDay)
+                            val weekStart = targetDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+                            val weekEnd = weekStart.plusDays(6)
+                            val settings = container.reminderPreferences.getSettings()
+                            val allHabits = db.habitDao().getAll()
+                            val weekLogs = db.habitLogDao().getLogsInRange(
+                                startEpochDay = weekStart.toEpochDay(),
+                                endEpochDay = weekEnd.toEpochDay()
+                            )
+                            val pending = HabitReminderHelper.findPendingHabitsForSlot(
+                                habits = allHabits,
+                                weekLogs = weekLogs,
+                                date = targetDate,
+                                timeBlock = slotBlock,
+                                timeMinutes = slotMinutes,
+                                reminderSettings = settings
+                            )
+                            val yesNoIds = pending
+                                .filter { it.habit.type == HabitType.YES_NO }
+                                .map { it.habit.id }
+                            if (yesNoIds.isNotEmpty()) {
+                                container.repository.markHabitsCompletedForDate(
+                                    habitIds = yesNoIds,
+                                    dateEpochDay = dateEpochDay,
+                                    nowMillis = nowMillis
+                                )
+                            }
+                            container.alarmScheduler.syncHabitSlotNotification(
+                                database = db,
+                                dateEpochDay = dateEpochDay,
+                                timeMinutes = slotMinutes
+                            )
+                            RegimenWidgetUpdater.refreshAll(context)
+                        }
                     }
 
                     AlarmConstants.ACTION_HABIT_NOTIFICATION_SKIP -> {
-                        val dateEpochDay = if (epochDayExtra != Long.MIN_VALUE) {
-                            epochDayExtra
-                        } else {
-                            Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate().toEpochDay()
+                        if (habitId > 0L) {
+                            val dateEpochDay = if (epochDayExtra != Long.MIN_VALUE) {
+                                epochDayExtra
+                            } else {
+                                Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate().toEpochDay()
+                            }
+                            container.repository.skipHabitForDate(
+                                habitId = habitId,
+                                dateEpochDay = dateEpochDay,
+                                nowMillis = nowMillis
+                            )
+                            container.alarmScheduler.onHabitResolvedForToday(habitId, dateEpochDay)
+                            RegimenWidgetUpdater.refreshAll(context)
                         }
-                        container.repository.skipHabitForDate(
-                            habitId = habitId,
-                            dateEpochDay = dateEpochDay,
-                            nowMillis = nowMillis
-                        )
-                        container.alarmScheduler.onHabitResolvedForToday(habitId, dateEpochDay)
-                        RegimenWidgetUpdater.refreshAll(context)
                     }
 
                     AlarmConstants.ACTION_HABIT_NOTIFICATION_SNOOZE -> {
@@ -102,26 +143,60 @@ class NotificationActionReceiver : BroadcastReceiver() {
                         } else {
                             Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate().toEpochDay()
                         }
-                        val currentSnoozeCount = container.reminderPreferences.getHabitSnoozeCount(
-                            dateEpochDay = dateEpochDay,
-                            habitId = habitId
-                        )
-                        if (!SlotSnoozePolicy.canSnooze(currentSnoozeCount)) {
+                        if (slotBlock != null && slotMinutes >= 0) {
+                            val currentSnoozeCount = container.reminderPreferences.getHabitSlotSnoozeCount(
+                                dateEpochDay = dateEpochDay,
+                                timeBlock = slotBlock,
+                                timeMinutes = slotMinutes
+                            )
+                            if (!SlotSnoozePolicy.canSnooze(currentSnoozeCount)) {
+                                container.alarmScheduler.cancelHabitSlotSnoozeAndNotification(
+                                    dateEpochDay = dateEpochDay,
+                                    timeBlock = slotBlock,
+                                    timeMinutes = slotMinutes
+                                )
+                                return@launch
+                            }
+                            val nextSnoozeCount = container.reminderPreferences.incrementHabitSlotSnoozeCount(
+                                dateEpochDay = dateEpochDay,
+                                timeBlock = slotBlock,
+                                timeMinutes = slotMinutes
+                            )
+                            val snoozeMinutes = container.reminderPreferences.getSettings().snoozeMinutes
+                            container.alarmScheduler.cancelHabitSlotSnoozeAndNotification(
+                                dateEpochDay = dateEpochDay,
+                                timeBlock = slotBlock,
+                                timeMinutes = slotMinutes
+                            )
+                            container.alarmScheduler.scheduleHabitSlotSnoozeAlarm(
+                                dateEpochDay = dateEpochDay,
+                                timeBlock = slotBlock,
+                                timeMinutes = slotMinutes,
+                                triggerAtMillis = nowMillis + (snoozeMinutes * 60_000L),
+                                snoozeCount = nextSnoozeCount
+                            )
+                        } else if (habitId > 0L) {
+                            val currentSnoozeCount = container.reminderPreferences.getHabitSnoozeCount(
+                                dateEpochDay = dateEpochDay,
+                                habitId = habitId
+                            )
+                            if (!SlotSnoozePolicy.canSnooze(currentSnoozeCount)) {
+                                container.alarmScheduler.cancelHabitSnoozeAndNotification(habitId)
+                                return@launch
+                            }
+                            val nextSnoozeCount = container.reminderPreferences.incrementHabitSnoozeCount(
+                                dateEpochDay = dateEpochDay,
+                                habitId = habitId
+                            )
+                            val snoozeMinutes = container.reminderPreferences.getSettings().snoozeMinutes
                             container.alarmScheduler.cancelHabitSnoozeAndNotification(habitId)
-                            return@launch
+                            container.alarmScheduler.scheduleHabitSnoozeAlarm(
+                                habitId = habitId,
+                                dateEpochDay = dateEpochDay,
+                                triggerAtMillis = nowMillis + (snoozeMinutes * 60_000L),
+                                snoozeCount = nextSnoozeCount
+                            )
                         }
-                        val nextSnoozeCount = container.reminderPreferences.incrementHabitSnoozeCount(
-                            dateEpochDay = dateEpochDay,
-                            habitId = habitId
-                        )
-                        val snoozeMinutes = container.reminderPreferences.getSettings().snoozeMinutes
-                        container.alarmScheduler.cancelHabitSnoozeAndNotification(habitId)
-                        container.alarmScheduler.scheduleHabitSnoozeAlarm(
-                            habitId = habitId,
-                            dateEpochDay = dateEpochDay,
-                            triggerAtMillis = nowMillis + (snoozeMinutes * 60_000L),
-                            snoozeCount = nextSnoozeCount
-                        )
                     }
 
                     AlarmConstants.ACTION_NOTIFICATION_TAKEN -> {

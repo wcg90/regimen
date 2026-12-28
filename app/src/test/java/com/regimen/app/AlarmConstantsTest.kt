@@ -66,10 +66,40 @@ class AlarmConstantsTest {
             allCodes.add(AlarmConstants.habitSkipActionRequestCode(habitId))
             allCodes.add(AlarmConstants.habitLogActionRequestCode(habitId))
         }
+        val habitSlotId = AlarmConstants.habitSlotNotificationId(20_800L, TimeBlock.MORNING, 510)
+        allCodes.add(habitSlotId)
+        allCodes.add(AlarmConstants.habitSlotSnoozeRequestCode(TimeBlock.MORNING, 510))
+        allCodes.add(AlarmConstants.habitSlotDoneActionRequestCode(habitSlotId))
+        allCodes.add(AlarmConstants.habitSlotSnoozeActionRequestCode(habitSlotId))
+        allCodes.add(AlarmConstants.habitSlotSkipActionRequestCode(habitSlotId))
+        allCodes.add(AlarmConstants.habitSlotLogActionRequestCode(habitSlotId))
+
         allCodes.add(AlarmConstants.REFILL_ALERT_NOTIFICATION_ID)
         allCodes.add(AlarmConstants.MIDNIGHT_ROLLOVER_REQUEST_CODE)
 
-        val expectedCount = (20 * 6) + 6 + (20 * 7) + 2
+        val expectedCount = (20 * 6) + 6 + (20 * 7) + 6 + 2
         assertEquals(expectedCount, allCodes.size)
+    }
+
+    @Test
+    fun habitSlotIdsAndActionRequestCodesAreUniqueAcrossBlocksAndDays() {
+        val codes = mutableSetOf<Int>()
+        for (day in 20_800L..20_802L) {
+            for (block in TimeBlock.entries) {
+                val mins = block.defaultTimeMinutes
+                val slotId = AlarmConstants.habitSlotNotificationId(day, block, mins)
+                codes.add(slotId)
+                codes.add(AlarmConstants.habitSlotDoneActionRequestCode(slotId))
+                codes.add(AlarmConstants.habitSlotSnoozeActionRequestCode(slotId))
+                codes.add(AlarmConstants.habitSlotSkipActionRequestCode(slotId))
+                codes.add(AlarmConstants.habitSlotLogActionRequestCode(slotId))
+            }
+        }
+        assertEquals(3 * TimeBlock.entries.size * 5, codes.size)
+
+        val snoozeCodes = TimeBlock.entries.map { block ->
+            AlarmConstants.habitSlotSnoozeRequestCode(block, block.defaultTimeMinutes)
+        }.toSet()
+        assertEquals(TimeBlock.entries.size, snoozeCodes.size)
     }
 }

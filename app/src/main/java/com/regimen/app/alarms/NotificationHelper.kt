@@ -402,6 +402,182 @@ object NotificationHelper {
             .cancel(AlarmConstants.habitNotificationId(habitId))
     }
 
+    fun showGroupedHabitReminder(
+        context: Context,
+        dateEpochDay: Long,
+        timeBlock: TimeBlock,
+        timeMinutes: Int,
+        pendingHabits: List<PendingHabitReminder>,
+        snoozeMinutes: Int,
+        snoozeCount: Int = 0,
+        isSnoozed: Boolean = false,
+        onlyAlertOnce: Boolean = false
+    ) {
+        if (pendingHabits.isEmpty()) return
+        ensureChannel(context)
+        if (!hasNotificationPermission(context)) return
+
+        val slotId = AlarmConstants.habitSlotNotificationId(dateEpochDay, timeBlock, timeMinutes)
+        val copy = HabitReminderHelper.formatSlotCopy(
+            timeBlock = timeBlock,
+            pendingHabits = pendingHabits,
+            snoozeMinutes = snoozeMinutes,
+            snoozeCount = snoozeCount,
+            isSnoozed = isSnoozed
+        )
+
+        val contentIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(AlarmConstants.EXTRA_NAV_DESTINATION, RegimenDestination.HABITS.route)
+        }
+        val contentPendingIntent = PendingIntent.getActivity(
+            context,
+            slotId,
+            contentIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val primaryPendingIntent = when (copy.primaryAction) {
+            HabitSlotPrimaryAction.DONE_SINGLE -> {
+                val habitId = pendingHabits.first().habit.id
+                val doneIntent = Intent(context, NotificationActionReceiver::class.java).apply {
+                    action = AlarmConstants.ACTION_HABIT_NOTIFICATION_DONE
+                    putExtra(AlarmConstants.EXTRA_HABIT_ID, habitId)
+                    putExtra(AlarmConstants.EXTRA_DATE_EPOCH_DAY, dateEpochDay)
+                    putExtra(AlarmConstants.EXTRA_TIME_BLOCK, timeBlock.name)
+                    putExtra(AlarmConstants.EXTRA_TIME_MINUTES, timeMinutes)
+                }
+                PendingIntent.getBroadcast(
+                    context,
+                    AlarmConstants.habitSlotDoneActionRequestCode(slotId),
+                    doneIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+            }
+
+            HabitSlotPrimaryAction.LOG_SINGLE -> {
+                val habitId = pendingHabits.first().habit.id
+                val logIntent = Intent(context, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    putExtra(AlarmConstants.EXTRA_NAV_DESTINATION, RegimenDestination.HABITS.route)
+                    putExtra(AlarmConstants.EXTRA_OPEN_NUMERIC_HABIT_ID, habitId)
+                }
+                PendingIntent.getActivity(
+                    context,
+                    AlarmConstants.habitSlotLogActionRequestCode(slotId),
+                    logIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+            }
+
+            HabitSlotPrimaryAction.DONE_ALL -> {
+                val doneAllIntent = Intent(context, NotificationActionReceiver::class.java).apply {
+                    action = AlarmConstants.ACTION_HABIT_NOTIFICATION_DONE
+                    putExtra(AlarmConstants.EXTRA_DATE_EPOCH_DAY, dateEpochDay)
+                    putExtra(AlarmConstants.EXTRA_TIME_BLOCK, timeBlock.name)
+                    putExtra(AlarmConstants.EXTRA_TIME_MINUTES, timeMinutes)
+                }
+                PendingIntent.getBroadcast(
+                    context,
+                    AlarmConstants.habitSlotDoneActionRequestCode(slotId),
+                    doneAllIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+            }
+
+            HabitSlotPrimaryAction.OPEN_HABITS -> {
+                val openIntent = Intent(context, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    putExtra(AlarmConstants.EXTRA_NAV_DESTINATION, RegimenDestination.HABITS.route)
+                }
+                PendingIntent.getActivity(
+                    context,
+                    AlarmConstants.habitSlotLogActionRequestCode(slotId),
+                    openIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+            }
+        }
+
+        val snoozeIntent = Intent(context, NotificationActionReceiver::class.java).apply {
+            action = AlarmConstants.ACTION_HABIT_NOTIFICATION_SNOOZE
+            putExtra(AlarmConstants.EXTRA_DATE_EPOCH_DAY, dateEpochDay)
+            putExtra(AlarmConstants.EXTRA_TIME_BLOCK, timeBlock.name)
+            putExtra(AlarmConstants.EXTRA_TIME_MINUTES, timeMinutes)
+            putExtra(AlarmConstants.EXTRA_SNOOZE_COUNT, snoozeCount)
+        }
+        val snoozePendingIntent = PendingIntent.getBroadcast(
+            context,
+            AlarmConstants.habitSlotSnoozeActionRequestCode(slotId),
+            snoozeIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val publicVersion = NotificationCompat.Builder(context, AlarmConstants.CHANNEL_ID_HABIT_REMINDERS)
+            .setSmallIcon(R.drawable.ic_notification_pill)
+            .setContentTitle("${timeBlock.displayName} Habits")
+            .setContentText(copy.publicBody)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .build()
+
+        val builder = NotificationCompat.Builder(context, AlarmConstants.CHANNEL_ID_HABIT_REMINDERS)
+            .setSmallIcon(R.drawable.ic_notification_pill)
+            .setContentTitle(copy.title)
+            .setContentText(copy.body)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(onlyAlertOnce)
+            .setPublicVersion(publicVersion)
+            .setContentIntent(contentPendingIntent)
+            .addAction(0, copy.primaryActionLabel, primaryPendingIntent)
+
+        if (copy.expandedLines.isNotEmpty()) {
+            val inboxStyle = NotificationCompat.InboxStyle()
+                .setBigContentTitle(copy.title)
+            copy.expandedSummary?.let { inboxStyle.setSummaryText(it) }
+            copy.expandedLines.forEach { inboxStyle.addLine(it) }
+            builder.setStyle(inboxStyle)
+        }
+
+        copy.snoozeActionLabel?.let { snoozeLabel ->
+            builder.addAction(0, snoozeLabel, snoozePendingIntent)
+        }
+
+        copy.skipActionLabel?.let { skipLabel ->
+            val skipIntent = Intent(context, NotificationActionReceiver::class.java).apply {
+                action = AlarmConstants.ACTION_HABIT_NOTIFICATION_SKIP
+                putExtra(AlarmConstants.EXTRA_HABIT_ID, pendingHabits.first().habit.id)
+                putExtra(AlarmConstants.EXTRA_DATE_EPOCH_DAY, dateEpochDay)
+                putExtra(AlarmConstants.EXTRA_TIME_BLOCK, timeBlock.name)
+                putExtra(AlarmConstants.EXTRA_TIME_MINUTES, timeMinutes)
+            }
+            val skipPendingIntent = PendingIntent.getBroadcast(
+                context,
+                AlarmConstants.habitSlotSkipActionRequestCode(slotId),
+                skipIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.addAction(0, skipLabel, skipPendingIntent)
+        }
+
+        try {
+            NotificationManagerCompat.from(context).notify(slotId, builder.build())
+        } catch (_: SecurityException) {
+            // Permission revoked concurrently; fail safely.
+        }
+    }
+
+    fun dismissHabitSlotNotification(
+        context: Context,
+        dateEpochDay: Long,
+        timeBlock: TimeBlock,
+        timeMinutes: Int
+    ) {
+        NotificationManagerCompat.from(context)
+            .cancel(AlarmConstants.habitSlotNotificationId(dateEpochDay, timeBlock, timeMinutes))
+    }
+
     fun showLowSupplyAlert(context: Context, lowSupplyCount: Int) {
         ensureChannel(context)
         if (!hasNotificationPermission(context)) return

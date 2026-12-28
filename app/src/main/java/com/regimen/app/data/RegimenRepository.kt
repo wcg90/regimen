@@ -638,6 +638,7 @@ class RegimenRepository(
             HabitComparisonMode.AT_LEAST
         }
 
+        var previousReminderTime: Int? = null
         var savedHabit: Habit? = null
         val savedId = database.withTransaction {
             if (habit.id == 0L) {
@@ -657,6 +658,7 @@ class RegimenRepository(
                 savedHabit = draft.copy(id = id)
                 id
             } else {
+                previousReminderTime = habitDao.getById(habit.id)?.reminderTimeMinutes
                 val updated = habit.copy(
                     name = cleanName,
                     targetValue = cleanTarget,
@@ -672,11 +674,16 @@ class RegimenRepository(
                 updated.id
             }
         }
+        val todayEpochDay = LocalDate.now().toEpochDay()
         savedHabit?.let { resulting ->
             if (!resulting.isArchived && resulting.reminderTimeMinutes != null) {
                 alarmCoordinator.scheduleNextHabitReminder(resulting)
             } else {
                 alarmCoordinator.cancelHabitReminder(resulting.id)
+            }
+            val affectedTimes = listOfNotNull(previousReminderTime, resulting.reminderTimeMinutes).distinct()
+            for (minutes in affectedTimes) {
+                alarmCoordinator.syncHabitSlotNotification(database, todayEpochDay, minutes)
             }
         }
         onDataChanged()
@@ -696,13 +703,20 @@ class RegimenRepository(
                 alarmCoordinator.scheduleNextHabitReminder(it)
             }
         }
+        habit?.reminderTimeMinutes?.let { minutes ->
+            alarmCoordinator.syncHabitSlotNotification(database, LocalDate.now().toEpochDay(), minutes)
+        }
         onDataChanged()
     }
 
     suspend fun deleteHabit(habitId: Long) {
+        val existingReminderTime = habitDao.getById(habitId)?.reminderTimeMinutes
         alarmCoordinator.cancelHabitReminder(habitId)
         database.withTransaction {
             habitDao.deleteById(habitId)
+        }
+        existingReminderTime?.let { minutes ->
+            alarmCoordinator.syncHabitSlotNotification(database, LocalDate.now().toEpochDay(), minutes)
         }
         onDataChanged()
     }
@@ -713,8 +727,10 @@ class RegimenRepository(
         nowMillis: Long = System.currentTimeMillis()
     ) {
         var resolvedToday = false
+        var reminderTimeMinutes: Int? = null
         database.withTransaction {
-            habitDao.getById(habitId) ?: return@withTransaction
+            val habit = habitDao.getById(habitId) ?: return@withTransaction
+            reminderTimeMinutes = habit.reminderTimeMinutes
             val existing = habitLogDao.getByHabitAndDate(habitId, dateEpochDay)
             val nextCompleted = !(existing?.completed ?: false)
             val nextValue = if (nextCompleted) 1.0 else 0.0
@@ -747,6 +763,11 @@ class RegimenRepository(
         if (resolvedToday) {
             alarmCoordinator.onHabitResolvedForToday(habitId, dateEpochDay)
         }
+        if (dateEpochDay == LocalDate.now().toEpochDay()) {
+            reminderTimeMinutes?.let { minutes ->
+                alarmCoordinator.syncHabitSlotNotification(database, dateEpochDay, minutes)
+            }
+        }
         onDataChanged()
     }
 
@@ -758,8 +779,10 @@ class RegimenRepository(
     ) {
         val safeValue = newValue.coerceAtLeast(0.0)
         var resolvedToday = false
+        var reminderTimeMinutes: Int? = null
         database.withTransaction {
             val habit = habitDao.getById(habitId) ?: return@withTransaction
+            reminderTimeMinutes = habit.reminderTimeMinutes
             val target = (habit.targetValue ?: 1.0).coerceAtLeast(0.1)
             val isCompleted = habit.comparisonMode.isMet(safeValue, target)
             val existing = habitLogDao.getByHabitAndDate(habitId, dateEpochDay)
@@ -792,6 +815,11 @@ class RegimenRepository(
         if (resolvedToday) {
             alarmCoordinator.onHabitResolvedForToday(habitId, dateEpochDay)
         }
+        if (dateEpochDay == LocalDate.now().toEpochDay()) {
+            reminderTimeMinutes?.let { minutes ->
+                alarmCoordinator.syncHabitSlotNotification(database, dateEpochDay, minutes)
+            }
+        }
         onDataChanged()
     }
 
@@ -801,8 +829,10 @@ class RegimenRepository(
         nowMillis: Long = System.currentTimeMillis()
     ) {
         var resolvedToday = false
+        var reminderTimeMinutes: Int? = null
         database.withTransaction {
-            habitDao.getById(habitId) ?: return@withTransaction
+            val habit = habitDao.getById(habitId) ?: return@withTransaction
+            reminderTimeMinutes = habit.reminderTimeMinutes
             val existing = habitLogDao.getByHabitAndDate(habitId, dateEpochDay)
             if (existing == null) {
                 habitLogDao.insert(
@@ -830,6 +860,9 @@ class RegimenRepository(
         }
         if (resolvedToday) {
             alarmCoordinator.onHabitResolvedForToday(habitId, dateEpochDay)
+            reminderTimeMinutes?.let { minutes ->
+                alarmCoordinator.syncHabitSlotNotification(database, dateEpochDay, minutes)
+            }
         }
         onDataChanged()
     }
@@ -839,9 +872,11 @@ class RegimenRepository(
         dateEpochDay: Long,
         nowMillis: Long = System.currentTimeMillis()
     ) {
+        var reminderTimeMinutes: Int? = null
         database.withTransaction {
             val existing = habitLogDao.getByHabitAndDate(habitId, dateEpochDay) ?: return@withTransaction
             if (existing.skipped) {
+                reminderTimeMinutes = habitDao.getById(habitId)?.reminderTimeMinutes
                 habitLogDao.update(
                     existing.copy(
                         skipped = false,
@@ -849,6 +884,11 @@ class RegimenRepository(
                         updatedAt = nowMillis
                     )
                 )
+            }
+        }
+        if (dateEpochDay == LocalDate.now().toEpochDay()) {
+            reminderTimeMinutes?.let { minutes ->
+                alarmCoordinator.syncHabitSlotNotification(database, dateEpochDay, minutes)
             }
         }
         onDataChanged()
@@ -859,55 +899,75 @@ class RegimenRepository(
         dateEpochDay: Long,
         nowMillis: Long = System.currentTimeMillis()
     ) {
+        markHabitsCompletedForDate(listOf(habitId), dateEpochDay, nowMillis)
+    }
+
+    suspend fun markHabitsCompletedForDate(
+        habitIds: List<Long>,
+        dateEpochDay: Long,
+        nowMillis: Long = System.currentTimeMillis()
+    ) {
+        if (habitIds.isEmpty()) return
+        val affectedTimes = linkedSetOf<Int>()
+        val completedIds = mutableListOf<Long>()
         database.withTransaction {
-            val habit = habitDao.getById(habitId) ?: return@withTransaction
-            val existing = habitLogDao.getByHabitAndDate(habitId, dateEpochDay)
-            val targetValue = if (habit.type == HabitType.NUMERIC) {
-                (habit.targetValue ?: 1.0).coerceAtLeast(0.1)
-            } else {
-                1.0
-            }
-            val nextValue = if (habit.type == HabitType.NUMERIC) {
-                if (habit.comparisonMode == HabitComparisonMode.AT_MOST) {
-                    val existingVal = existing?.value
-                    if (existingVal != null && habit.comparisonMode.isMet(existingVal, targetValue)) {
-                        existingVal
+            for (habitId in habitIds) {
+                val habit = habitDao.getById(habitId) ?: continue
+                habit.reminderTimeMinutes?.let { affectedTimes.add(it) }
+                completedIds.add(habitId)
+                val existing = habitLogDao.getByHabitAndDate(habitId, dateEpochDay)
+                val targetValue = if (habit.type == HabitType.NUMERIC) {
+                    (habit.targetValue ?: 1.0).coerceAtLeast(0.1)
+                } else {
+                    1.0
+                }
+                val nextValue = if (habit.type == HabitType.NUMERIC) {
+                    if (habit.comparisonMode == HabitComparisonMode.AT_MOST) {
+                        val existingVal = existing?.value
+                        if (existingVal != null && habit.comparisonMode.isMet(existingVal, targetValue)) {
+                            existingVal
+                        } else {
+                            targetValue
+                        }
                     } else {
-                        targetValue
+                        maxOf(existing?.value ?: 0.0, targetValue)
                     }
                 } else {
-                    maxOf(existing?.value ?: 0.0, targetValue)
+                    1.0
                 }
-            } else {
-                1.0
-            }
 
-            if (existing == null) {
-                habitLogDao.insert(
-                    HabitLog(
-                        habitId = habitId,
-                        dateEpochDay = dateEpochDay,
-                        value = nextValue,
-                        completed = true,
-                        skipped = false,
-                        source = HabitLogSource.MANUAL,
-                        updatedAt = nowMillis
+                if (existing == null) {
+                    habitLogDao.insert(
+                        HabitLog(
+                            habitId = habitId,
+                            dateEpochDay = dateEpochDay,
+                            value = nextValue,
+                            completed = true,
+                            skipped = false,
+                            source = HabitLogSource.MANUAL,
+                            updatedAt = nowMillis
+                        )
                     )
-                )
-            } else {
-                habitLogDao.update(
-                    existing.copy(
-                        value = nextValue,
-                        completed = true,
-                        skipped = false,
-                        source = HabitLogSource.MANUAL,
-                        updatedAt = nowMillis
+                } else {
+                    habitLogDao.update(
+                        existing.copy(
+                            value = nextValue,
+                            completed = true,
+                            skipped = false,
+                            source = HabitLogSource.MANUAL,
+                            updatedAt = nowMillis
+                        )
                     )
-                )
+                }
             }
         }
         if (dateEpochDay == LocalDate.now().toEpochDay()) {
-            alarmCoordinator.onHabitResolvedForToday(habitId, dateEpochDay)
+            for (habitId in completedIds) {
+                alarmCoordinator.onHabitResolvedForToday(habitId, dateEpochDay)
+            }
+            for (minutes in affectedTimes) {
+                alarmCoordinator.syncHabitSlotNotification(database, dateEpochDay, minutes)
+            }
         }
         onDataChanged()
     }
@@ -917,8 +977,10 @@ class RegimenRepository(
         dateEpochDay: Long,
         nowMillis: Long = System.currentTimeMillis()
     ) {
+        var reminderTimeMinutes: Int? = null
         database.withTransaction {
-            habitDao.getById(habitId) ?: return@withTransaction
+            val habit = habitDao.getById(habitId) ?: return@withTransaction
+            reminderTimeMinutes = habit.reminderTimeMinutes
             val existing = habitLogDao.getByHabitAndDate(habitId, dateEpochDay) ?: return@withTransaction
             if (existing.source == HabitLogSource.MANUAL) {
                 habitLogDao.deleteById(existing.id)
@@ -934,6 +996,11 @@ class RegimenRepository(
                 )
             }
         }
+        if (dateEpochDay == LocalDate.now().toEpochDay()) {
+            reminderTimeMinutes?.let { minutes ->
+                alarmCoordinator.syncHabitSlotNotification(database, dateEpochDay, minutes)
+            }
+        }
         onDataChanged()
     }
 
@@ -944,6 +1011,7 @@ class RegimenRepository(
         completed: Boolean,
         nowMillis: Long = System.currentTimeMillis()
     ): Boolean {
+        var reminderTimeMinutes: Int? = null
         val updated = database.withTransaction {
             val existing = habitLogDao.getByHabitAndDate(habitId, dateEpochDay)
             if (existing?.source == HabitLogSource.MANUAL || existing?.skipped == true) {
@@ -952,6 +1020,7 @@ class RegimenRepository(
             if (existing != null && existing.value == value && existing.completed == completed) {
                 return@withTransaction false
             }
+            reminderTimeMinutes = habitDao.getById(habitId)?.reminderTimeMinutes
 
             if (existing == null) {
                 habitLogDao.insert(
@@ -976,8 +1045,13 @@ class RegimenRepository(
             }
             true
         }
-        if (updated && completed && dateEpochDay == LocalDate.now().toEpochDay()) {
-            alarmCoordinator.onHabitResolvedForToday(habitId, dateEpochDay)
+        if (updated && dateEpochDay == LocalDate.now().toEpochDay()) {
+            if (completed) {
+                alarmCoordinator.onHabitResolvedForToday(habitId, dateEpochDay)
+            }
+            reminderTimeMinutes?.let { minutes ->
+                alarmCoordinator.syncHabitSlotNotification(database, dateEpochDay, minutes)
+            }
         }
         return updated
     }

@@ -172,6 +172,47 @@ class ReminderPreferences(context: Context) {
         }
     }
 
+    suspend fun getHabitSlotSnoozeCount(
+        dateEpochDay: Long,
+        timeBlock: TimeBlock,
+        timeMinutes: Int
+    ): Int {
+        val key = intPreferencesKey(HabitSlotSnoozePolicy.keyName(dateEpochDay, timeBlock, timeMinutes))
+        return dataStore.data.first()[key] ?: 0
+    }
+
+    suspend fun incrementHabitSlotSnoozeCount(
+        dateEpochDay: Long,
+        timeBlock: TimeBlock,
+        timeMinutes: Int
+    ): Int {
+        val targetKey = intPreferencesKey(HabitSlotSnoozePolicy.keyName(dateEpochDay, timeBlock, timeMinutes))
+        var updatedCount = 0
+        dataStore.edit { prefs ->
+            val staleKeys = prefs.asMap().keys.filter { key ->
+                HabitSlotSnoozePolicy.isStaleKey(key.name, currentEpochDay = dateEpochDay) ||
+                    HabitSnoozePolicy.isStaleKey(key.name, currentEpochDay = dateEpochDay)
+            }
+            for (staleKey in staleKeys) {
+                prefs.remove(staleKey)
+            }
+            updatedCount = (prefs[targetKey] ?: 0) + 1
+            prefs[targetKey] = updatedCount
+        }
+        return updatedCount
+    }
+
+    suspend fun clearHabitSlotSnoozeCount(
+        dateEpochDay: Long,
+        timeBlock: TimeBlock,
+        timeMinutes: Int
+    ) {
+        val key = intPreferencesKey(HabitSlotSnoozePolicy.keyName(dateEpochDay, timeBlock, timeMinutes))
+        dataStore.edit { prefs ->
+            prefs.remove(key)
+        }
+    }
+
     suspend fun getAlertedLowSupplyMedIds(): Set<Long> {
         val raw = dataStore.data.first()[KEY_ALERTED_LOW_SUPPLY_MED_IDS].orEmpty()
         return raw.mapNotNull { it.toLongOrNull() }.toSet()

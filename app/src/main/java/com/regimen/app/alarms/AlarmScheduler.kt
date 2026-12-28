@@ -10,9 +10,11 @@ import com.regimen.app.data.ScheduleAlarmCoordinator
 import com.regimen.app.data.entity.Habit
 import com.regimen.app.data.entity.MedSchedule
 import com.regimen.app.data.model.TimeBlock
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZonedDateTime
+import java.time.temporal.TemporalAdjusters
 
 class AlarmScheduler(
     private val context: Context,
@@ -280,6 +282,91 @@ class AlarmScheduler(
     override suspend fun onHabitResolvedForToday(habitId: Long, dateEpochDay: Long) {
         cancelHabitSnoozeAndNotification(habitId)
         reminderPreferences.clearHabitSnoozeCount(dateEpochDay, habitId)
+    }
+
+    fun scheduleHabitSlotSnoozeAlarm(
+        dateEpochDay: Long,
+        timeBlock: TimeBlock,
+        timeMinutes: Int,
+        triggerAtMillis: Long,
+        snoozeCount: Int
+    ) {
+        val intent = Intent(context, HabitAlarmReceiver::class.java).apply {
+            action = AlarmConstants.ACTION_HABIT_SNOOZE_ALARM
+            putExtra(AlarmConstants.EXTRA_DATE_EPOCH_DAY, dateEpochDay)
+            putExtra(AlarmConstants.EXTRA_TIME_BLOCK, timeBlock.name)
+            putExtra(AlarmConstants.EXTRA_TIME_MINUTES, timeMinutes)
+            putExtra(AlarmConstants.EXTRA_SNOOZE_COUNT, snoozeCount)
+        }
+        val pendingIntent = PendingIntent.getBroadcast(
+            context,
+            AlarmConstants.habitSlotSnoozeRequestCode(timeBlock, timeMinutes),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        scheduleAlarm(triggerAtMillis, pendingIntent)
+    }
+
+    fun cancelHabitSlotSnoozeAndNotification(
+        dateEpochDay: Long,
+        timeBlock: TimeBlock,
+        timeMinutes: Int
+    ) {
+        cancelReceiverPendingIntent(
+            receiverClass = HabitAlarmReceiver::class.java,
+            action = AlarmConstants.ACTION_HABIT_SNOOZE_ALARM,
+            requestCode = AlarmConstants.habitSlotSnoozeRequestCode(timeBlock, timeMinutes)
+        )
+        NotificationHelper.dismissHabitSlotNotification(context, dateEpochDay, timeBlock, timeMinutes)
+    }
+
+    override suspend fun syncHabitSlotNotification(
+        database: RegimenDatabase,
+        dateEpochDay: Long,
+        timeMinutes: Int
+    ) {
+        val date = LocalDate.ofEpochDay(dateEpochDay)
+        val weekStart = date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+        val weekEnd = weekStart.plusDays(6)
+        val settings = reminderPreferences.getSettings()
+        val timeBlock = settings.deriveTimeBlock(timeMinutes)
+
+        val habits = database.habitDao().getAll()
+        val weekLogs = database.habitLogDao().getLogsInRange(
+            startEpochDay = weekStart.toEpochDay(),
+            endEpochDay = weekEnd.toEpochDay()
+        )
+        val pending = HabitReminderHelper.findPendingHabitsForSlot(
+            habits = habits,
+            weekLogs = weekLogs,
+            date = date,
+            timeBlock = timeBlock,
+            timeMinutes = timeMinutes,
+            reminderSettings = settings
+        )
+
+        val slotId = AlarmConstants.habitSlotNotificationId(dateEpochDay, timeBlock, timeMinutes)
+        if (pending.isEmpty()) {
+            cancelHabitSlotSnoozeAndNotification(dateEpochDay, timeBlock, timeMinutes)
+            reminderPreferences.clearHabitSlotSnoozeCount(dateEpochDay, timeBlock, timeMinutes)
+        } else if (NotificationHelper.isNotificationActive(context, slotId)) {
+            val snoozeCount = reminderPreferences.getHabitSlotSnoozeCount(
+                dateEpochDay = dateEpochDay,
+                timeBlock = timeBlock,
+                timeMinutes = timeMinutes
+            )
+            NotificationHelper.showGroupedHabitReminder(
+                context = context,
+                dateEpochDay = dateEpochDay,
+                timeBlock = timeBlock,
+                timeMinutes = timeMinutes,
+                pendingHabits = pending,
+                snoozeMinutes = settings.snoozeMinutes,
+                snoozeCount = snoozeCount,
+                isSnoozed = snoozeCount > 0,
+                onlyAlertOnce = true
+            )
+        }
     }
 
     override suspend fun onMedicationSupplyChanged(

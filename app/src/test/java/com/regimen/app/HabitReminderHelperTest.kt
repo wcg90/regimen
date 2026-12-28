@@ -4,6 +4,7 @@ import com.regimen.app.data.entity.Habit
 import com.regimen.app.data.entity.HabitLog
 import com.regimen.app.data.model.HabitFrequencyType
 import com.regimen.app.data.model.HabitType
+import com.regimen.app.data.model.TimeBlock
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -146,5 +147,166 @@ class HabitReminderHelperTest {
         assertTrue(HabitSnoozePolicy.isStaleKey(key, currentEpochDay = 20_805L))
         assertFalse(HabitSnoozePolicy.isStaleKey(key, currentEpochDay = 20_801L))
         assertFalse(HabitSnoozePolicy.isStaleKey("slot_snooze_20000_MORNING_480", currentEpochDay = 20_805L))
+    }
+
+    @Test
+    fun habitSlotSnoozePolicyFormatsParsesAndDetectsStaleKeys() {
+        val key = HabitSlotSnoozePolicy.keyName(20_800L, TimeBlock.MORNING, 510)
+        assertEquals("habit_slot_snooze_20800_MORNING_510", key)
+        assertEquals(20_800L, HabitSlotSnoozePolicy.parseEpochDay(key))
+        assertNull(HabitSlotSnoozePolicy.parseEpochDay("habit_snooze_20800_42"))
+        assertTrue(HabitSlotSnoozePolicy.isStaleKey(key, currentEpochDay = 20_805L))
+        assertFalse(HabitSlotSnoozePolicy.isStaleKey(key, currentEpochDay = 20_802L))
+        assertFalse(HabitSlotSnoozePolicy.isStaleKey("slot_snooze_20000_MORNING_480", currentEpochDay = 20_805L))
+    }
+
+    @Test
+    fun findPendingHabitsForSlotGroupsFiltersAndSortsCorrectly() {
+        val settings = ReminderSettings()
+        val morning = settings.defaultMinutesFor(TimeBlock.MORNING) // 510
+        val wednesday = LocalDate.of(2026, 12, 23)
+        val saturday = LocalDate.of(2026, 12, 26)
+
+        val h1 = Habit(id = 1L, name = "Stretch", sortOrder = 2, reminderTimeMinutes = morning)
+        val h2 = Habit(
+            id = 2L,
+            name = "Water",
+            type = HabitType.NUMERIC,
+            targetValue = 64.0,
+            unit = "oz",
+            sortOrder = 1,
+            reminderTimeMinutes = morning
+        )
+        val hCompleted = Habit(id = 3L, name = "Journal", sortOrder = 0, reminderTimeMinutes = morning)
+        val hSkipped = Habit(id = 4L, name = "Vitamins", sortOrder = 3, reminderTimeMinutes = morning)
+        val hArchived = Habit(id = 5L, name = "Old", isArchived = true, sortOrder = 0, reminderTimeMinutes = morning)
+        val hOtherTime = Habit(id = 6L, name = "Walk", sortOrder = 0, reminderTimeMinutes = morning + 30)
+        val hWeekday = Habit(
+            id = 7L,
+            name = "Standup prep",
+            frequencyType = HabitFrequencyType.WEEKDAYS,
+            sortOrder = 4,
+            reminderTimeMinutes = morning
+        )
+        val hWeeklyMet = Habit(
+            id = 8L,
+            name = "Gym",
+            frequencyType = HabitFrequencyType.X_PER_WEEK,
+            frequencyTarget = 2,
+            sortOrder = 5,
+            reminderTimeMinutes = morning
+        )
+
+        val allHabits = listOf(h1, h2, hCompleted, hSkipped, hArchived, hOtherTime, hWeekday, hWeeklyMet)
+        val weekLogs = listOf(
+            HabitLog(1L, 2L, wednesday.toEpochDay(), value = 24.0, completed = false),
+            HabitLog(2L, 3L, wednesday.toEpochDay(), value = 1.0, completed = true),
+            HabitLog(3L, 4L, wednesday.toEpochDay(), value = 0.0, completed = false, skipped = true),
+            HabitLog(4L, 8L, LocalDate.of(2026, 12, 21).toEpochDay(), value = 1.0, completed = true),
+            HabitLog(5L, 8L, LocalDate.of(2026, 12, 22).toEpochDay(), value = 1.0, completed = true)
+        )
+
+        val wedPending = HabitReminderHelper.findPendingHabitsForSlot(
+            habits = allHabits,
+            weekLogs = weekLogs,
+            date = wednesday,
+            timeBlock = TimeBlock.MORNING,
+            timeMinutes = morning,
+            reminderSettings = settings
+        )
+        assertEquals(listOf(2L, 1L, 7L), wedPending.map { it.habit.id })
+        assertEquals(24.0, wedPending.first().currentValue, 0.001)
+
+        val satPending = HabitReminderHelper.findPendingHabitsForSlot(
+            habits = allHabits,
+            weekLogs = weekLogs,
+            date = saturday,
+            timeBlock = TimeBlock.MORNING,
+            timeMinutes = morning,
+            reminderSettings = settings
+        )
+        // Weekday habit suppressed on Saturday; completed/skipped were on Wednesday so still pending on Saturday
+        assertFalse(satPending.any { it.habit.id == 7L })
+        assertFalse(satPending.any { it.habit.id == 8L })
+    }
+
+    @Test
+    fun formatSlotCopyHandlesSingleMultiMixedTruncationAndSnoozeCap() {
+        val yesNo1 = Habit(id = 1L, name = "Meditate", type = HabitType.YES_NO)
+        val yesNo2 = Habit(id = 2L, name = "Stretch", type = HabitType.YES_NO)
+        val numeric = Habit(
+            id = 3L,
+            name = "Steps",
+            type = HabitType.NUMERIC,
+            targetValue = 8000.0,
+            unit = "steps"
+        )
+
+        // Single YES_NO
+        val singleYesNo = HabitReminderHelper.formatSlotCopy(
+            timeBlock = TimeBlock.MORNING,
+            pendingHabits = listOf(PendingHabitReminder(yesNo1, 0.0)),
+            snoozeMinutes = 15
+        )
+        assertEquals("Meditate", singleYesNo.title)
+        assertEquals(HabitSlotPrimaryAction.DONE_SINGLE, singleYesNo.primaryAction)
+        assertEquals("Done", singleYesNo.primaryActionLabel)
+        assertEquals("Snooze 15m", singleYesNo.snoozeActionLabel)
+        assertEquals("Skip", singleYesNo.skipActionLabel)
+        assertTrue(singleYesNo.expandedLines.isEmpty())
+
+        // Single NUMERIC
+        val singleNumeric = HabitReminderHelper.formatSlotCopy(
+            timeBlock = TimeBlock.MORNING,
+            pendingHabits = listOf(PendingHabitReminder(numeric, 3200.0)),
+            snoozeMinutes = 15
+        )
+        assertEquals("Steps", singleNumeric.title)
+        assertTrue(singleNumeric.body.contains("3200 / 8000 steps"))
+        assertEquals(HabitSlotPrimaryAction.LOG_SINGLE, singleNumeric.primaryAction)
+        assertEquals("Log", singleNumeric.primaryActionLabel)
+        assertEquals("Skip", singleNumeric.skipActionLabel)
+
+        // Multiple all YES_NO -> Done All, no Skip All
+        val multiYesNo = HabitReminderHelper.formatSlotCopy(
+            timeBlock = TimeBlock.MORNING,
+            pendingHabits = listOf(PendingHabitReminder(yesNo1, 0.0), PendingHabitReminder(yesNo2, 0.0)),
+            snoozeMinutes = 15
+        )
+        assertEquals("Morning Habits", multiYesNo.title)
+        assertEquals("2 left: Meditate, Stretch", multiYesNo.body)
+        assertEquals("2 morning habits remaining", multiYesNo.publicBody)
+        assertEquals(HabitSlotPrimaryAction.DONE_ALL, multiYesNo.primaryAction)
+        assertEquals("Done All", multiYesNo.primaryActionLabel)
+        assertEquals("Snooze 15m", multiYesNo.snoozeActionLabel)
+        assertNull(multiYesNo.skipActionLabel)
+        assertEquals(listOf("Meditate", "Stretch"), multiYesNo.expandedLines)
+
+        // Multiple mixed -> Open, shows numeric progress, capped at 5 + "+2 more" for 7 habits
+        val sevenHabits = listOf(
+            PendingHabitReminder(yesNo1, 0.0),
+            PendingHabitReminder(yesNo2, 0.0),
+            PendingHabitReminder(numeric, 3200.0),
+            PendingHabitReminder(Habit(id = 4L, name = "Read"), 0.0),
+            PendingHabitReminder(Habit(id = 5L, name = "Floss"), 0.0),
+            PendingHabitReminder(Habit(id = 6L, name = "Tea"), 0.0),
+            PendingHabitReminder(Habit(id = 7L, name = "Journal"), 0.0)
+        )
+        val multiMixedCapped = HabitReminderHelper.formatSlotCopy(
+            timeBlock = TimeBlock.EVENING,
+            pendingHabits = sevenHabits,
+            snoozeMinutes = 10,
+            snoozeCount = AlarmConstants.MAX_SNOOZE_COUNT,
+            isSnoozed = true
+        )
+        assertEquals("Evening Habits", multiMixedCapped.title)
+        assertEquals(HabitSlotPrimaryAction.OPEN_HABITS, multiMixedCapped.primaryAction)
+        assertEquals("Open", multiMixedCapped.primaryActionLabel)
+        assertNull(multiMixedCapped.snoozeActionLabel)
+        assertNull(multiMixedCapped.skipActionLabel)
+        assertTrue(multiMixedCapped.body.contains("Final snooze"))
+        assertEquals(6, multiMixedCapped.expandedLines.size)
+        assertEquals("Steps (3200 / 8000 steps)", multiMixedCapped.expandedLines[2])
+        assertEquals("+2 more", multiMixedCapped.expandedLines.last())
     }
 }

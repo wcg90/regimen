@@ -17,6 +17,11 @@ interface ScheduleAlarmCoordinator {
     fun scheduleNextHabitReminder(habit: Habit) {}
     fun cancelHabitReminder(habitId: Long) {}
     suspend fun onHabitResolvedForToday(habitId: Long, dateEpochDay: Long) {}
+    suspend fun syncHabitSlotNotification(
+        database: RegimenDatabase,
+        dateEpochDay: Long,
+        timeMinutes: Int
+    ) {}
     suspend fun onMedicationSupplyChanged(
         database: RegimenDatabase,
         crossedLowSupplyMedIds: Set<Long>

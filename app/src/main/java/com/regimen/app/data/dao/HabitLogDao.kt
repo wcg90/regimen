@@ -28,6 +28,9 @@ interface HabitLogDao {
     @Query("SELECT * FROM habit_logs WHERE habitId = :habitId AND dateEpochDay BETWEEN :startEpochDay AND :endEpochDay ORDER BY dateEpochDay ASC")
     suspend fun getLogsForHabitInRange(habitId: Long, startEpochDay: Long, endEpochDay: Long): List<HabitLog>
 
+    @Query("SELECT * FROM habit_logs WHERE dateEpochDay BETWEEN :startEpochDay AND :endEpochDay ORDER BY dateEpochDay ASC")
+    suspend fun getLogsInRange(startEpochDay: Long, endEpochDay: Long): List<HabitLog>
+
     @Query("SELECT MIN(dateEpochDay) FROM habit_logs WHERE habitId = :habitId AND source = 'HEALTH_CONNECT' AND skipped = 0")
     suspend fun getEarliestHealthConnectEpochDay(habitId: Long): Long?
 
