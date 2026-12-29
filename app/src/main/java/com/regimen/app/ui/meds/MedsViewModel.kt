@@ -124,6 +124,7 @@ class MedsViewModel(
                 )
 
             val prnMeds = medications.filter { it.isActive && it.isPrn }
+            val activeScheduledMeds = medications.filter { it.isActive && !it.isPrn }
             val todayPrnLogs = logs
                 .filter { it.scheduleId == null && it.loggedAt >= startMillis && it.loggedAt < endMillis }
                 .sortedByDescending { it.loggedAt }
@@ -132,7 +133,8 @@ class MedsViewModel(
                     PrnLogItem(
                         log = log,
                         medicationName = med.name,
-                        unit = med.unit
+                        unit = med.unit,
+                        isPrnMedication = med.isPrn
                     )
                 }
 
@@ -150,6 +152,7 @@ class MedsViewModel(
                 todayDate = today,
                 timeBlockGroups = timeBlockGroups,
                 prnMedications = prnMeds,
+                activeScheduledMedications = activeScheduledMeds,
                 todayPrnLogs = todayPrnLogs,
                 allMedications = allMedsWithSchedules,
                 recentMedLogs = logs,

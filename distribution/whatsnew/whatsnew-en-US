@@ -1,3 +1,3 @@
-- Adds Skip All to grouped habit reminder notifications so you can skip an entire time slot in one tap when traveling or off-routine.
-- Fixes an issue where tapping Done or Skip on a single-habit reminder after midnight could leave the notification open.
-- Expands backup compatibility tests across schema versions v1 through v7.
+- Adds off-schedule and extra dose logging for any active scheduled medication without changing its recurring schedule.
+- Adds quick access from the Log Dose button, medication calendar sheet, card menu, and Manage Medications dialog.
+- Separates off-schedule doses from PRN counts in Today, Reports, and Gemini/CSV exports, showing per-medication off-schedule totals.

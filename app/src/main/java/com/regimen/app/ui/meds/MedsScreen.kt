@@ -159,7 +159,7 @@ fun MedsScreen(
             )
         },
         floatingActionButton = {
-            if (state.prnMedications.isNotEmpty()) {
+            if (state.hasAnyActiveMedication) {
                 ExtendedFloatingActionButton(
                     onClick = {
                         preselectedPrnId = null
@@ -167,7 +167,7 @@ fun MedsScreen(
                         showPrnDialog = true
                     },
                     icon = { Icon(Icons.Rounded.Medication, contentDescription = null) },
-                    text = { Text("Log PRN") }
+                    text = { Text("Log Dose") }
                 )
             } else {
                 ExtendedFloatingActionButton(
@@ -227,12 +227,28 @@ fun MedsScreen(
                 }
             }
 
-            if (state.timeBlockGroups.isEmpty() && state.prnMedications.isEmpty()) {
+            if (state.allMedications.isEmpty()) {
                 item(key = "empty_state") {
                     EmptyTodayCard(
                         onAddMedication = {
                             editingTarget = null
                             showEditor = true
+                        }
+                    )
+                }
+            } else if (
+                state.timeBlockGroups.isEmpty() &&
+                state.prnMedications.isEmpty() &&
+                state.todayPrnLogs.isEmpty()
+            ) {
+                item(key = "empty_day_state") {
+                    NoDosesTodayCard(
+                        isViewingToday = state.isViewingToday,
+                        canLogOffSchedule = state.hasAnyActiveMedication,
+                        onLogOffSchedule = {
+                            preselectedPrnId = null
+                            prnDialogDate = state.selectedDate
+                            showPrnDialog = true
                         }
                     )
                 }
@@ -305,6 +321,11 @@ fun MedsScreen(
                             onUndo = { viewModel.clearDoseLog(dose) },
                             onRefill = { refillTarget = dose.medication },
                             onOpenCalendar = { detailMedId = dose.medication.id },
+                            onLogExtraDose = {
+                                preselectedPrnId = dose.medication.id
+                                prnDialogDate = state.selectedDate
+                                showPrnDialog = true
+                            },
                             onEdit = {
                                 val match = state.allMedications.firstOrNull {
                                     it.medication.id == dose.medication.id
@@ -319,26 +340,23 @@ fun MedsScreen(
                 }
             }
 
-            if (state.prnMedications.isNotEmpty() || state.todayPrnLogs.isNotEmpty()) {
+            if (state.prnMedications.isNotEmpty()) {
                 item(key = "prn_header") {
                     val prnCount = state.prnMedications.size
                     val lowSupplyCount = state.prnMedications.count { it.isLowSupply() }
+                    val prnOnlyLoggedCount = state.todayPrnLogs.count { it.isPrnMedication }
                     val prnSubtitle = buildString {
-                        if (prnCount > 0) {
-                            append(if (prnCount == 1) "1 medication" else "$prnCount medications")
-                        } else {
-                            append("Logged doses")
-                        }
+                        append(if (prnCount == 1) "1 medication" else "$prnCount medications")
                         if (lowSupplyCount > 0) {
                             append(" • $lowSupplyCount low supply")
                         }
-                        if (state.todayPrnLogs.isNotEmpty()) {
-                            append(" • ${state.todayPrnLogs.size} logged")
+                        if (prnOnlyLoggedCount > 0) {
+                            append(" • $prnOnlyLoggedCount logged")
                         }
                     }
 
                     OutlinedCard(
-                        onClick = { if (prnCount > 0) prnExpanded = !prnExpanded },
+                        onClick = { prnExpanded = !prnExpanded },
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(top = 6.dp)
@@ -369,34 +387,30 @@ fun MedsScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                if (state.prnMedications.isNotEmpty()) {
-                                    FilledTonalButton(
-                                        onClick = {
-                                            preselectedPrnId = null
-                                            prnDialogDate = state.selectedDate
-                                            showPrnDialog = true
-                                        }
-                                    ) {
-                                        Icon(Icons.Rounded.Add, contentDescription = null)
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Log")
+                                FilledTonalButton(
+                                    onClick = {
+                                        preselectedPrnId = null
+                                        prnDialogDate = state.selectedDate
+                                        showPrnDialog = true
                                     }
+                                ) {
+                                    Icon(Icons.Rounded.Add, contentDescription = null)
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Log")
                                 }
-                                if (prnCount > 0) {
-                                    Icon(
-                                        imageVector = if (prnExpanded) {
-                                            Icons.Rounded.ExpandLess
-                                        } else {
-                                            Icons.Rounded.ExpandMore
-                                        },
-                                        contentDescription = if (prnExpanded) {
-                                            "Collapse PRN medications"
-                                        } else {
-                                            "Expand PRN medications"
-                                        },
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
+                                Icon(
+                                    imageVector = if (prnExpanded) {
+                                        Icons.Rounded.ExpandLess
+                                    } else {
+                                        Icons.Rounded.ExpandMore
+                                    },
+                                    contentDescription = if (prnExpanded) {
+                                        "Collapse PRN medications"
+                                    } else {
+                                        "Expand PRN medications"
+                                    },
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
                     }
@@ -428,28 +442,35 @@ fun MedsScreen(
                         )
                     }
                 }
+            }
 
-                if (state.todayPrnLogs.isNotEmpty()) {
-                    item(key = "prn_logs_label") {
-                        Text(
-                            text = if (state.isViewingToday) {
-                                "Logged Today (PRN)"
-                            } else {
-                                "Logged on ${state.dateLabel} (PRN)"
-                            },
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+            if (state.todayPrnLogs.isNotEmpty()) {
+                item(key = "prn_logs_label") {
+                    val hasPrn = state.todayPrnLogs.any { it.isPrnMedication }
+                    val hasOffSchedule = state.todayPrnLogs.any { !it.isPrnMedication }
+                    val suffix = when {
+                        hasPrn && hasOffSchedule -> "PRN & Off-Schedule"
+                        hasOffSchedule -> "Off-Schedule"
+                        else -> "PRN"
                     }
-                    items(
-                        items = state.todayPrnLogs,
-                        key = { "prn_log_${it.log.id}" }
-                    ) { item ->
-                        PrnLogRow(
-                            item = item,
-                            onUndo = { viewModel.deletePrnLog(item.log.id) }
-                        )
-                    }
+                    Text(
+                        text = if (state.isViewingToday) {
+                            "Logged Today ($suffix)"
+                        } else {
+                            "Logged on ${state.dateLabel} ($suffix)"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                items(
+                    items = state.todayPrnLogs,
+                    key = { "prn_log_${it.log.id}" }
+                ) { item ->
+                    PrnLogRow(
+                        item = item,
+                        onUndo = { viewModel.deletePrnLog(item.log.id) }
+                    )
                 }
             }
         }
@@ -468,9 +489,10 @@ fun MedsScreen(
         )
     }
 
-    if (showPrnDialog && state.prnMedications.isNotEmpty()) {
+    if (showPrnDialog && state.hasAnyActiveMedication) {
         PrnLogDialog(
             prnMedications = state.prnMedications,
+            scheduledMedications = state.activeScheduledMedications,
             preselectedMedId = preselectedPrnId,
             defaultDate = prnDialogDate ?: state.selectedDate,
             onDismiss = { showPrnDialog = false },
@@ -555,6 +577,12 @@ fun MedsScreen(
             onRefill = { med ->
                 showManageDialog = false
                 refillTarget = med
+            },
+            onLogDose = { med ->
+                showManageDialog = false
+                preselectedPrnId = med.id
+                prnDialogDate = state.selectedDate
+                showPrnDialog = true
             },
             onToggleActive = { med ->
                 viewModel.setMedicationActive(med.id, !med.isActive)
@@ -770,6 +798,46 @@ private fun EmptyTodayCard(onAddMedication: () -> Unit) {
 }
 
 @Composable
+private fun NoDosesTodayCard(
+    isViewingToday: Boolean,
+    canLogOffSchedule: Boolean,
+    onLogOffSchedule: () -> Unit
+) {
+    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Medication,
+                contentDescription = null,
+                modifier = Modifier.size(36.dp),
+                tint = MaterialTheme.colorScheme.primary
+            )
+            Text(
+                text = if (isViewingToday) "No doses scheduled today" else "No doses scheduled on this day",
+                style = MaterialTheme.typography.titleMedium
+            )
+            Text(
+                text = "Your recurring medications aren't scheduled for this day. You can still log an extra or makeup dose off-schedule.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (canLogOffSchedule) {
+                FilledTonalButton(onClick = onLogOffSchedule) {
+                    Icon(Icons.Rounded.Add, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Log Off-Schedule Dose")
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun TimeBlockHeader(
     group: TimeBlockGroup,
     isExpanded: Boolean,
@@ -885,6 +953,7 @@ private fun ScheduledDoseCard(
     onUndo: () -> Unit,
     onRefill: () -> Unit,
     onOpenCalendar: () -> Unit,
+    onLogExtraDose: () -> Unit,
     onEdit: () -> Unit
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
@@ -991,6 +1060,14 @@ private fun ScheduledDoseCard(
                             onClick = {
                                 menuExpanded = false
                                 onOpenCalendar()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Log extra dose") },
+                            leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                onLogExtraDose()
                             }
                         )
                         DropdownMenuItem(
@@ -1171,8 +1248,14 @@ private fun PrnLogRow(
                     },
                     style = MaterialTheme.typography.titleMedium
                 )
+                val subtitle = buildString {
+                    if (!item.isPrnMedication) {
+                        append("Off-schedule • ")
+                    }
+                    append("Qty ${MedFormatters.formatQuantity(item.log.quantityTaken)} • ${MedFormatters.formatEpochTime(item.log.loggedAt)}")
+                }
                 Text(
-                    text = "Qty ${MedFormatters.formatQuantity(item.log.quantityTaken)} • ${MedFormatters.formatEpochTime(item.log.loggedAt)}",
+                    text = subtitle,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1191,6 +1274,7 @@ private fun ManageMedicationsDialog(
     onOpenCalendar: (MedicationWithSchedules) -> Unit,
     onEdit: (MedicationWithSchedules) -> Unit,
     onRefill: (Medication) -> Unit,
+    onLogDose: (Medication) -> Unit,
     onToggleActive: (Medication) -> Unit,
     onDelete: (Medication) -> Unit
 ) {
@@ -1245,6 +1329,11 @@ private fun ManageMedicationsDialog(
                                 }
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (med.isActive) {
+                                    TextButton(onClick = { onLogDose(med) }) {
+                                        Text("Log dose")
+                                    }
+                                }
                                 TextButton(onClick = { onRefill(med) }) {
                                     Text("+ Refill")
                                 }

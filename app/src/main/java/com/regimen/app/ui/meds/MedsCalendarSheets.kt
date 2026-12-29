@@ -266,6 +266,7 @@ fun MedicationDetailSheet(
                         append("${monthSummary.allTakenDays} full")
                         if (monthSummary.partialDays > 0) append(" • ${monthSummary.partialDays} partial")
                         if (monthSummary.skippedDays > 0) append(" • ${monthSummary.skippedDays} skipped")
+                        if (monthSummary.totalPrnLogs > 0) append(" • +${monthSummary.totalPrnLogs} off-schedule")
                     }
                 },
                 canGoPrevious = displayedMonth > earliestMonth,
@@ -355,6 +356,59 @@ fun MedicationDetailSheet(
                                     }
                                 }
                             }
+                        }
+                    }
+
+                    val offScheduleLogsForDay = allLogs
+                        .filter {
+                            it.medId == med.id &&
+                                it.scheduleId == null &&
+                                it.loggedAt >= dayStart &&
+                                it.loggedAt < dayEnd
+                        }
+                        .sortedByDescending { it.loggedAt }
+
+                    if (offScheduleLogsForDay.isNotEmpty()) {
+                        Text(
+                            text = "Off-schedule doses",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            offScheduleLogsForDay.forEach { log ->
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                    shape = MaterialTheme.shapes.small,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Qty ${MedFormatters.formatQuantity(log.quantityTaken)} • ${MedFormatters.formatEpochTime(log.loggedAt)}",
+                                            style = MaterialTheme.typography.bodyMedium
+                                        )
+                                        TextButton(onClick = { onDeletePrnLog(log.id) }) {
+                                            Text("Undo")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (med.isActive) {
+                        FilledTonalButton(
+                            onClick = { onLogPrnOnDate(selectedDate) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (schedulesForDay.isEmpty()) "Log Off-Schedule Dose" else "Log Extra Dose")
                         }
                     }
                 } else {

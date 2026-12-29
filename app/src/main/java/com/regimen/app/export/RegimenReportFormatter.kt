@@ -69,12 +69,12 @@ object RegimenReportFormatter {
             )
             appendLine()
             appendLine(
-                "OVERVIEW: MedAdherence=${report.overallMedAdherencePercent}% (${report.totalScheduledTaken}/${report.totalScheduledExpected}), PRNDoses=${report.totalPrnDoses}, LowSupplyMeds=${report.lowSupplyMedCount}, HabitCompletion=${report.overallHabitCompletionPercent}% (${report.totalHabitCompleted}/${report.totalHabitTarget}), ActiveStreaks=${report.activeStreakCount}"
+                "OVERVIEW: MedAdherence=${report.overallMedAdherencePercent}% (${report.totalScheduledTaken}/${report.totalScheduledExpected}), PRNDoses=${report.totalPrnDoses}, OffScheduleDoses=${report.totalOffScheduleDoses}, LowSupplyMeds=${report.lowSupplyMedCount}, HabitCompletion=${report.overallHabitCompletionPercent}% (${report.totalHabitCompleted}/${report.totalHabitTarget}), ActiveStreaks=${report.activeStreakCount}"
             )
             appendLine()
 
             appendLine("MEDS_SUMMARY_CSV")
-            appendLine("med_name,current_dosage,taken,expected,skipped,missed,adherence_pct,low_supply,pill_count")
+            appendLine("med_name,current_dosage,taken,expected,skipped,missed,off_schedule,adherence_pct,low_supply,pill_count")
             for (med in report.medSummaries) {
                 appendLine(
                     listOf(
@@ -84,6 +84,7 @@ object RegimenReportFormatter {
                         med.expectedCount.toString(),
                         med.skippedCount.toString(),
                         med.missedCount.toString(),
+                        med.offScheduleCount.toString(),
                         med.adherencePercent.toString(),
                         med.isLowSupply.toString(),
                         formatNum(med.pillCount)
@@ -95,9 +96,15 @@ object RegimenReportFormatter {
             appendLine("DAILY_MED_LOGS_CSV")
             appendLine("date,logged_at,med_name,dosage_snapshot,time_block,status,quantity_taken,is_prn")
             for (log in windowMedLogs) {
-                val medName = medById[log.medId]?.name ?: "Med#${log.medId}"
+                val med = medById[log.medId]
+                val medName = med?.name ?: "Med#${log.medId}"
                 val schedule = log.scheduleId?.let { scheduleById[it] }
-                val block = schedule?.timeBlock?.name ?: "PRN"
+                val block = when {
+                    log.scheduleId != null -> schedule?.timeBlock?.name ?: "SCHEDULED"
+                    med?.isPrn == false -> "OFF_SCHEDULE"
+                    else -> "PRN"
+                }
+                val isPrnLog = log.scheduleId == null && med?.isPrn != false
                 val effectiveMillis = if (log.scheduleId != null) log.scheduledFor else log.loggedAt
                 val effectiveDate = Instant.ofEpochMilli(effectiveMillis).atZone(zoneId).toLocalDate()
                 val loggedZdt = Instant.ofEpochMilli(log.loggedAt).atZone(zoneId)
@@ -110,7 +117,7 @@ object RegimenReportFormatter {
                         block,
                         log.status.name,
                         formatNum(log.quantityTaken),
-                        (log.scheduleId == null).toString()
+                        isPrnLog.toString()
                     ).joinToString(",")
                 )
             }
@@ -178,9 +185,19 @@ object RegimenReportFormatter {
             val date = Instant.ofEpochMilli(effectiveMillis).atZone(zoneId).toLocalDate()
             if (date.isBefore(report.startDate) || date.isAfter(report.endDate)) continue
 
-            val medName = medById[log.medId]?.name ?: "Med#${log.medId}"
+            val med = medById[log.medId]
+            val medName = med?.name ?: "Med#${log.medId}"
             val schedule = log.scheduleId?.let { scheduleById[it] }
-            val block = schedule?.timeBlock?.name ?: "PRN"
+            val block = when {
+                log.scheduleId != null -> schedule?.timeBlock?.name ?: "SCHEDULED"
+                med?.isPrn == false -> "OFF_SCHEDULE"
+                else -> "PRN"
+            }
+            val source = when {
+                log.scheduleId != null -> "SCHEDULED"
+                med?.isPrn == false -> "OFF_SCHEDULE"
+                else -> "PRN"
+            }
             val line = listOf(
                 "MEDICATION",
                 date.format(isoDateFormatter),
@@ -190,7 +207,7 @@ object RegimenReportFormatter {
                 block,
                 log.status.name,
                 formatNum(log.quantityTaken),
-                if (log.scheduleId == null) "PRN" else "SCHEDULED"
+                source
             ).joinToString(",")
             rows.add(RawCsvRow(effectiveMillis, line))
         }

@@ -249,4 +249,87 @@ class RegimenReportFormatterTest {
         assertTrue(!rawCsv.contains("MEDICATION,2026-12-03"))
         assertTrue(rawCsv.contains("HABIT,2026-12-11,2026-12-13T19:00:00Z,Stretch,,DAILY,SKIPPED"))
     }
+
+    @Test
+    fun distinguishesOffScheduleScheduledMedLogsFromPrnInExports() {
+        val sunday = LocalDate.of(2026, 12, 27)
+        val tuesday = LocalDate.of(2026, 12, 29)
+        val createdAt = sunday.minusDays(7).atStartOfDay(utc).toInstant().toEpochMilli()
+
+        val weeklyMed = Medication(
+            id = 1L,
+            name = "Vitamin D",
+            currentDosage = "50000",
+            unit = "IU",
+            isPrn = false,
+            pillCount = 3.0,
+            refillThreshold = 1.0,
+            createdAt = createdAt
+        )
+        val prnMed = Medication(
+            id = 2L,
+            name = "Ibuprofen",
+            currentDosage = "400",
+            unit = "mg",
+            isPrn = true,
+            pillCount = 20.0,
+            refillThreshold = 5.0,
+            createdAt = createdAt
+        )
+        val sundaySchedule = MedSchedule(
+            id = 10L,
+            medId = 1L,
+            timeBlock = TimeBlock.MORNING,
+            timeMinutes = 480,
+            daysOfWeekMask = DaysOfWeekMask.SUNDAY
+        )
+
+        val sundaySkippedTs = sunday.atTime(8, 0).atZone(utc).toInstant().toEpochMilli()
+        val tuesdayOffScheduleTs = tuesday.atTime(18, 0).atZone(utc).toInstant().toEpochMilli()
+        val tuesdayPrnTs = tuesday.atTime(12, 0).atZone(utc).toInstant().toEpochMilli()
+
+        val medLogs = listOf(
+            MedLog(1L, 1L, 10L, sundaySkippedTs, sundaySkippedTs, MedLogStatus.SKIPPED, "50000 IU", 0.0),
+            MedLog(2L, 1L, null, tuesdayOffScheduleTs, tuesdayOffScheduleTs, MedLogStatus.TAKEN, "50000 IU", 1.0),
+            MedLog(3L, 2L, null, tuesdayPrnTs, tuesdayPrnTs, MedLogStatus.TAKEN, "400 mg", 1.0)
+        )
+
+        val report = ComplianceReportCalculator.calculate(
+            window = ReportWindow.DAYS_7,
+            medications = listOf(weeklyMed, prnMed),
+            schedules = listOf(sundaySchedule),
+            medLogs = medLogs,
+            habits = emptyList(),
+            habitLogs = emptyList(),
+            today = tuesday,
+            zoneId = utc
+        )
+
+        val gemini = RegimenReportFormatter.formatGeminiPayload(
+            report = report,
+            medications = listOf(weeklyMed, prnMed),
+            schedules = listOf(sundaySchedule),
+            medLogs = medLogs,
+            habits = emptyList(),
+            habitLogs = emptyList(),
+            zoneId = utc
+        )
+        assertTrue(gemini.contains("PRNDoses=1, OffScheduleDoses=1"))
+        assertTrue(gemini.contains("med_name,current_dosage,taken,expected,skipped,missed,off_schedule,adherence_pct,low_supply,pill_count"))
+        assertTrue(gemini.contains("Vitamin D,50000 IU,0,1,1,0,1,0,false,3"))
+        assertTrue(gemini.contains("2026-12-29,2026-12-29T18:00:00Z,Vitamin D,50000 IU,OFF_SCHEDULE,TAKEN,1,false"))
+        assertTrue(gemini.contains("2026-12-29,2026-12-29T12:00:00Z,Ibuprofen,400 mg,PRN,TAKEN,1,true"))
+
+        val rawCsv = RegimenReportFormatter.formatRawCsv(
+            report = report,
+            medications = listOf(weeklyMed, prnMed),
+            schedules = listOf(sundaySchedule),
+            medLogs = medLogs,
+            habits = emptyList(),
+            habitLogs = emptyList(),
+            zoneId = utc
+        )
+        assertTrue(rawCsv.contains("MEDICATION,2026-12-29,2026-12-29T18:00:00Z,Vitamin D,50000 IU,OFF_SCHEDULE,TAKEN,1,OFF_SCHEDULE"))
+        assertTrue(rawCsv.contains("MEDICATION,2026-12-29,2026-12-29T12:00:00Z,Ibuprofen,400 mg,PRN,TAKEN,1,PRN"))
+    }
 }

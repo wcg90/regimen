@@ -137,7 +137,7 @@ fun ReportsScreen(
             }
 
             state.complianceReport?.let { report ->
-                if (report.medSummaries.isNotEmpty() || report.totalPrnDoses > 0) {
+                if (report.medSummaries.isNotEmpty() || report.totalPrnDoses > 0 || report.totalOffScheduleDoses > 0) {
                     item(key = "med_breakdown") {
                         MedBreakdownCard(report = report)
                     }
@@ -297,8 +297,16 @@ private fun MedBreakdownCard(report: ComplianceReport) {
                     text = "Medications (${report.window.label})",
                     style = MaterialTheme.typography.titleMedium
                 )
+                val headerSummary = when {
+                    report.totalPrnDoses > 0 && report.totalOffScheduleDoses > 0 ->
+                        "PRN: ${report.totalPrnDoses} • Off-schedule: ${report.totalOffScheduleDoses}"
+                    report.totalOffScheduleDoses > 0 ->
+                        "Off-schedule: ${report.totalOffScheduleDoses}"
+                    else ->
+                        "PRN doses: ${report.totalPrnDoses}"
+                }
                 Text(
-                    text = "PRN doses: ${report.totalPrnDoses}",
+                    text = headerSummary,
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -333,8 +341,14 @@ private fun MedBreakdownCard(report: ComplianceReport) {
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        val medSummaryLine = buildString {
+                            append("${med.takenCount}/${med.expectedCount} taken • ${med.skippedCount} skipped • ${med.missedCount} missed")
+                            if (med.offScheduleCount > 0) {
+                                append(" • +${med.offScheduleCount} off-schedule")
+                            }
+                        }
                         Text(
-                            text = "${med.takenCount}/${med.expectedCount} taken • ${med.skippedCount} skipped • ${med.missedCount} missed",
+                            text = medSummaryLine,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

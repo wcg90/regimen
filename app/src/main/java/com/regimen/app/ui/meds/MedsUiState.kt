@@ -29,7 +29,8 @@ data class TimeBlockGroup(
 data class PrnLogItem(
     val log: MedLog,
     val medicationName: String,
-    val unit: String
+    val unit: String,
+    val isPrnMedication: Boolean = true
 )
 
 data class MedicationWithSchedules(
@@ -43,6 +44,7 @@ data class MedsUiState(
     val todayDate: LocalDate = LocalDate.now(),
     val timeBlockGroups: List<TimeBlockGroup> = emptyList(),
     val prnMedications: List<Medication> = emptyList(),
+    val activeScheduledMedications: List<Medication> = emptyList(),
     val todayPrnLogs: List<PrnLogItem> = emptyList(),
     val allMedications: List<MedicationWithSchedules> = emptyList(),
     val recentMedLogs: List<MedLog> = emptyList(),
@@ -52,4 +54,6 @@ data class MedsUiState(
     val canScheduleExactAlarms: Boolean = true
 ) {
     val isViewingToday: Boolean get() = selectedDate == todayDate
+    val hasAnyActiveMedication: Boolean
+        get() = prnMedications.isNotEmpty() || activeScheduledMedications.isNotEmpty()
 }

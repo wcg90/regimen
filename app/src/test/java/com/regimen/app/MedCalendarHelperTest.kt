@@ -157,4 +157,42 @@ class MedCalendarHelperTest {
         assertEquals(MedDayStatus.NONE, days[dec2]?.status)
         assertEquals(0, MedCalendarHelper.summarizeMonth(days).totalPrnLogs)
     }
+
+    @Test
+    fun weeklyScheduledMedSkippedSundayAndTakenOffScheduleTuesdayShowsBoth() {
+        val weeklyMed = Medication(id = 1L, name = "Vitamin D", currentDosage = "50000", unit = "IU", isPrn = false)
+        val sundaySchedule = MedSchedule(
+            id = 10L,
+            medId = 1L,
+            timeBlock = TimeBlock.MORNING,
+            timeMinutes = 8 * 60,
+            daysOfWeekMask = DaysOfWeekMask.SUNDAY
+        )
+        val sunday = LocalDate.of(2026, 12, 27)
+        val tuesday = LocalDate.of(2026, 12, 29)
+
+        val logs = listOf(
+            MedLog(1L, 1L, 10L, epochMillis(sunday, 8), epochMillis(sunday, 8), MedLogStatus.SKIPPED, "50000 IU", 0.0),
+            MedLog(2L, 1L, null, epochMillis(tuesday, 18), epochMillis(tuesday, 18), MedLogStatus.TAKEN, "50000 IU", 1.0)
+        )
+
+        val days = MedCalendarHelper.summarizeDaysForMonth(
+            yearMonth = YearMonth.of(2026, 12),
+            medications = listOf(weeklyMed),
+            schedules = listOf(sundaySchedule),
+            logs = logs,
+            today = tuesday,
+            zoneId = utc,
+            filterMedId = 1L
+        )
+
+        assertEquals(MedDayStatus.SKIPPED, days[sunday]?.status)
+        assertEquals(MedDayStatus.ALL_TAKEN, days[tuesday]?.status)
+        assertEquals(1, days[tuesday]?.prnCount)
+
+        val monthSummary = MedCalendarHelper.summarizeMonth(days)
+        assertEquals(1, monthSummary.skippedDays)
+        assertEquals(1, monthSummary.allTakenDays)
+        assertEquals(1, monthSummary.totalPrnLogs)
+    }
 }

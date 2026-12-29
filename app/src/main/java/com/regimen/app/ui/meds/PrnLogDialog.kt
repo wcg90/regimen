@@ -7,7 +7,9 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.AlertDialog
@@ -43,17 +45,22 @@ import java.util.Locale
 @Composable
 fun PrnLogDialog(
     prnMedications: List<Medication>,
+    scheduledMedications: List<Medication> = emptyList(),
     preselectedMedId: Long?,
     defaultDate: LocalDate = LocalDate.now(),
     onDismiss: () -> Unit,
     onConfirm: (medId: Long, quantity: Double, timestampMillis: Long) -> Unit
 ) {
-    if (prnMedications.isEmpty()) return
+    val allMedications = remember(prnMedications, scheduledMedications) {
+        prnMedications + scheduledMedications
+    }
+    if (allMedications.isEmpty()) return
 
-    var selectedMedId by remember {
+    var selectedMedId by remember(preselectedMedId, allMedications) {
         mutableLongStateOf(
-            preselectedMedId?.takeIf { id -> prnMedications.any { it.id == id } }
-                ?: prnMedications.first().id
+            preselectedMedId?.takeIf { id -> allMedications.any { it.id == id } }
+                ?: prnMedications.firstOrNull()?.id
+                ?: scheduledMedications.first().id
         )
     }
     var quantityText by remember { mutableStateOf("1") }
@@ -66,35 +73,74 @@ fun PrnLogDialog(
     }
     var showTimePicker by remember { mutableStateOf(false) }
 
-    val selectedMed = prnMedications.firstOrNull { it.id == selectedMedId } ?: prnMedications.first()
+    val selectedMed = allMedications.firstOrNull { it.id == selectedMedId } ?: allMedications.first()
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Log As-Needed (PRN) Dose") },
+        title = {
+            Text(
+                if (selectedMed.isPrn) "Log As-Needed (PRN) Dose" else "Log Off-Schedule Dose"
+            )
+        },
         text = {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text(
-                    text = "Medication",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    prnMedications.forEach { med ->
-                        FilterChip(
-                            selected = med.id == selectedMed.id,
-                            onClick = { selectedMedId = med.id },
-                            label = {
-                                val dosage = med.formattedDosage()
-                                Text(if (dosage.isNotEmpty()) "${med.name} ($dosage)" else med.name)
-                            }
-                        )
+                if (prnMedications.isNotEmpty()) {
+                    Text(
+                        text = if (scheduledMedications.isEmpty()) "Medication" else "As Needed (PRN)",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        prnMedications.forEach { med ->
+                            FilterChip(
+                                selected = med.id == selectedMed.id,
+                                onClick = { selectedMedId = med.id },
+                                label = {
+                                    val dosage = med.formattedDosage()
+                                    Text(if (dosage.isNotEmpty()) "${med.name} ($dosage)" else med.name)
+                                }
+                            )
+                        }
                     }
+                }
+
+                if (scheduledMedications.isNotEmpty()) {
+                    Text(
+                        text = "Scheduled (Off-Schedule / Extra)",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        scheduledMedications.forEach { med ->
+                            FilterChip(
+                                selected = med.id == selectedMed.id,
+                                onClick = { selectedMedId = med.id },
+                                label = {
+                                    val dosage = med.formattedDosage()
+                                    Text(if (dosage.isNotEmpty()) "${med.name} ($dosage)" else med.name)
+                                }
+                            )
+                        }
+                    }
+                }
+
+                if (!selectedMed.isPrn) {
+                    Text(
+                        text = "Logs an extra or makeup dose without changing your recurring schedule.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
 
                 OutlinedTextField(
@@ -172,7 +218,7 @@ fun PrnLogDialog(
         )
         AlertDialog(
             onDismissRequest = { showTimePicker = false },
-            title = { Text("Adjust PRN Time") },
+            title = { Text("Adjust Dose Time") },
             text = { TimePicker(state = pickerState) },
             confirmButton = {
                 TextButton(

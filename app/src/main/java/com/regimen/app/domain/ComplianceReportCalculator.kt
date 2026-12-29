@@ -34,7 +34,8 @@ data class MedComplianceSummary(
     val missedCount: Int,
     val adherencePercent: Int,
     val isLowSupply: Boolean,
-    val pillCount: Double
+    val pillCount: Double,
+    val offScheduleCount: Int = 0
 )
 
 data class HabitComplianceSummary(
@@ -57,6 +58,7 @@ data class ComplianceReport(
     val totalScheduledTaken: Int,
     val totalScheduledExpected: Int,
     val totalPrnDoses: Int,
+    val totalOffScheduleDoses: Int = 0,
     val lowSupplyMedCount: Int,
     val medSummaries: List<MedComplianceSummary>,
     val overallHabitCompletionPercent: Int,
@@ -81,6 +83,7 @@ object ComplianceReportCalculator {
         val startDate = today.minusDays((window.days - 1).toLong())
         val windowDates = datesBetween(startDate, today)
 
+        val medById = medications.associateBy { it.id }
         val schedulesByMed = schedules.groupBy { it.medId }
         val scheduledLogByKey = medLogs
             .filter { it.scheduleId != null }
@@ -95,6 +98,21 @@ object ComplianceReportCalculator {
             val existing = earliestScheduledDateByMed[log.medId]
             if (existing == null || date.isBefore(existing)) {
                 earliestScheduledDateByMed[log.medId] = date
+            }
+        }
+
+        val offScheduleByMed = HashMap<Long, Int>()
+        var totalPrnDoses = 0
+        var totalOffScheduleDoses = 0
+        for (log in medLogs) {
+            if (log.scheduleId != null || log.status != MedLogStatus.TAKEN) continue
+            val logDate = Instant.ofEpochMilli(log.loggedAt).atZone(zoneId).toLocalDate()
+            if (logDate.isBefore(startDate) || logDate.isAfter(today)) continue
+            if (medById[log.medId]?.isPrn == false) {
+                offScheduleByMed[log.medId] = (offScheduleByMed[log.medId] ?: 0) + 1
+                totalOffScheduleDoses++
+            } else {
+                totalPrnDoses++
             }
         }
 
@@ -161,7 +179,8 @@ object ComplianceReportCalculator {
                 missedCount = missed,
                 adherencePercent = adherence,
                 isLowSupply = med.isLowSupply(),
-                pillCount = med.pillCount
+                pillCount = med.pillCount,
+                offScheduleCount = offScheduleByMed[med.id] ?: 0
             )
         }
 
@@ -169,15 +188,6 @@ object ComplianceReportCalculator {
             0
         } else {
             ((totalMedTaken.toDouble() / totalMedExpected) * 100.0).roundToInt().coerceIn(0, 100)
-        }
-
-        val totalPrnDoses = medLogs.count { log ->
-            if (log.scheduleId != null || log.status != MedLogStatus.TAKEN) {
-                false
-            } else {
-                val logDate = Instant.ofEpochMilli(log.loggedAt).atZone(zoneId).toLocalDate()
-                !logDate.isBefore(startDate) && !logDate.isAfter(today)
-            }
         }
 
         val lowSupplyMedCount = medications.count { it.isActive && it.isLowSupply() }
@@ -287,6 +297,7 @@ object ComplianceReportCalculator {
             totalScheduledTaken = totalMedTaken,
             totalScheduledExpected = totalMedExpected,
             totalPrnDoses = totalPrnDoses,
+            totalOffScheduleDoses = totalOffScheduleDoses,
             lowSupplyMedCount = lowSupplyMedCount,
             medSummaries = medSummaries,
             overallHabitCompletionPercent = overallHabitCompletion,

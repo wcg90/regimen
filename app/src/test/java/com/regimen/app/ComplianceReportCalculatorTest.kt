@@ -233,6 +233,78 @@ class ComplianceReportCalculatorTest {
         assertEquals(50, summary.completionPercent)
     }
 
+    @Test
+    fun separatesOffScheduleScheduledMedDosesFromPrnDosesAndKeepsStrictAdherence() {
+        val sunday = LocalDate.of(2026, 12, 27)
+        val tuesday = LocalDate.of(2026, 12, 29)
+        val createdAt = sunday.minusDays(7).atStartOfDay(utc).toInstant().toEpochMilli()
+
+        val weeklyMed = Medication(
+            id = 1L,
+            name = "Vitamin D",
+            currentDosage = "50000",
+            unit = "IU",
+            isPrn = false,
+            pillCount = 3.0,
+            refillThreshold = 1.0,
+            isActive = true,
+            createdAt = createdAt
+        )
+        val prnMed = Medication(
+            id = 2L,
+            name = "Ibuprofen",
+            currentDosage = "400",
+            unit = "mg",
+            isPrn = true,
+            pillCount = 20.0,
+            refillThreshold = 5.0,
+            isActive = true,
+            createdAt = createdAt
+        )
+        val sundaySchedule = MedSchedule(
+            id = 10L,
+            medId = 1L,
+            timeBlock = TimeBlock.MORNING,
+            timeMinutes = 480,
+            daysOfWeekMask = DaysOfWeekMask.SUNDAY
+        )
+
+        val sundaySkippedTs = sunday.atTime(8, 0).atZone(utc).toInstant().toEpochMilli()
+        val tuesdayMakeupTs = tuesday.atTime(18, 0).atZone(utc).toInstant().toEpochMilli()
+        val tuesdayPrnTs = tuesday.atTime(12, 0).atZone(utc).toInstant().toEpochMilli()
+
+        val medLogs = listOf(
+            MedLog(1L, 1L, 10L, sundaySkippedTs, sundaySkippedTs, MedLogStatus.SKIPPED, "50000 IU", 0.0),
+            MedLog(2L, 1L, null, tuesdayMakeupTs, tuesdayMakeupTs, MedLogStatus.TAKEN, "50000 IU", 1.0),
+            MedLog(3L, 2L, null, tuesdayPrnTs, tuesdayPrnTs, MedLogStatus.TAKEN, "400 mg", 1.0)
+        )
+
+        val report = ComplianceReportCalculator.calculate(
+            window = ReportWindow.DAYS_7,
+            medications = listOf(weeklyMed, prnMed),
+            schedules = listOf(sundaySchedule),
+            medLogs = medLogs,
+            habits = emptyList(),
+            habitLogs = emptyList(),
+            today = tuesday,
+            zoneId = utc
+        )
+
+        assertEquals(1, report.totalScheduledExpected)
+        assertEquals(0, report.totalScheduledTaken)
+        assertEquals(0, report.overallMedAdherencePercent)
+        assertEquals(1, report.totalPrnDoses)
+        assertEquals(1, report.totalOffScheduleDoses)
+
+        val summary = report.medSummaries.single()
+        assertEquals(0, summary.takenCount)
+        assertEquals(1, summary.expectedCount)
+        assertEquals(1, summary.skippedCount)
+        assertEquals(0, summary.missedCount)
+        assertEquals(1, summary.offScheduleCount)
+        assertEquals(0, summary.adherencePercent)
+    }
+
     private fun scheduledLog(
         id: Long,
         medId: Long,
