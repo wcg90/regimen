@@ -17,7 +17,7 @@ android {
         applicationId = "com.wcg90.regimen"
         minSdk = 26
         targetSdk = 36
-        versionCode = 11
+        versionCode = 12
         versionName = "1.1.0"
     }
 

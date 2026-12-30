@@ -618,4 +618,43 @@ object NotificationHelper {
         NotificationManagerCompat.from(context)
             .cancel(AlarmConstants.REFILL_ALERT_NOTIFICATION_ID)
     }
+
+    fun showSedentaryNudge(
+        context: Context,
+        inactiveHours: Int,
+        activeHoursSoFar: Int,
+        targetHours: Int
+    ) {
+        ensureChannel(context)
+        if (!hasNotificationPermission(context)) return
+
+        val contentIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(AlarmConstants.EXTRA_NAV_DESTINATION, RegimenDestination.HABITS.route)
+        }
+        val contentPendingIntent = PendingIntent.getActivity(
+            context,
+            AlarmConstants.SEDENTARY_NUDGE_NOTIFICATION_ID,
+            contentIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val hourWord = if (inactiveHours == 1) "hour" else "hours"
+        val notification = NotificationCompat.Builder(context, AlarmConstants.CHANNEL_ID_HABIT_REMINDERS)
+            .setSmallIcon(R.drawable.ic_notification_pill)
+            .setContentTitle("Time to stretch your legs")
+            .setContentText("Still for $inactiveHours $hourWord — $activeHoursSoFar of $targetHours active hours logged today.")
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setAutoCancel(true)
+            .setContentIntent(contentPendingIntent)
+            .build()
+
+        try {
+            NotificationManagerCompat.from(context)
+                .notify(AlarmConstants.SEDENTARY_NUDGE_NOTIFICATION_ID, notification)
+        } catch (_: SecurityException) {
+            // Permission revoked concurrently; fail safely.
+        }
+    }
 }

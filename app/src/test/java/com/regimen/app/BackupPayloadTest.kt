@@ -1075,4 +1075,33 @@ class BackupPayloadTest {
         assertNull(parsed.habits[2].healthConnectSourcePackage)
         assertEquals("com.withings.wiscale2", parsed.habits[3].healthConnectSourcePackage)
     }
+
+    @Test
+    fun roundTripsActiveHoursHabitAndSubtype() {
+        val habit = Habit(
+            id = 42L,
+            name = "Move Hourly",
+            type = HabitType.NUMERIC,
+            targetValue = 8.0,
+            unit = "hrs",
+            healthConnectMetric = HealthConnectMetric.ACTIVE_HOURS,
+            healthConnectSubtype = "STEPS_200",
+            healthConnectSourcePackage = "com.fitbit.FitbitMobile"
+        )
+        val payload = BackupData(
+            exportedAt = 1796700000000L,
+            medications = emptyList(),
+            schedules = emptyList(),
+            logs = emptyList(),
+            habits = listOf(habit),
+            habitLogs = emptyList()
+        )
+        val json = BackupPayload.toJson(payload)
+        val parsed = BackupPayload.fromJson(json)
+        assertEquals(1, parsed.habits.size)
+        val out = parsed.habits[0]
+        assertEquals(HealthConnectMetric.ACTIVE_HOURS, out.healthConnectMetric)
+        assertEquals("STEPS_200", out.healthConnectSubtype)
+        assertEquals("com.fitbit.FitbitMobile", out.healthConnectSourcePackage)
+    }
 }

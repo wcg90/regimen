@@ -2,6 +2,7 @@ package com.regimen.app.healthconnect
 
 import com.regimen.app.data.entity.Habit
 import com.regimen.app.data.entity.HabitLog
+import com.regimen.app.data.model.ActiveHoursSubtype
 import com.regimen.app.data.model.HabitComparisonMode
 import com.regimen.app.data.model.HabitLogSource
 import com.regimen.app.data.model.HabitType
@@ -9,6 +10,7 @@ import com.regimen.app.data.model.HealthConnectMetric
 import com.regimen.app.data.model.NutritionSubtype
 import com.regimen.app.data.model.WorkoutSubtype
 import java.time.LocalDate
+import java.time.ZoneId
 import kotlin.math.roundToInt
 
 data class HcWeightSample(
@@ -64,6 +66,7 @@ data class HealthConnectDailyData(
     val weightSamplesByDate: Map<Long, List<Pair<Long, Double>>> = emptyMap(),
     val weightRecordsByDate: Map<Long, List<WeightRecordSample>> = emptyMap(),
     val stepsByDate: Map<Long, Long> = emptyMap(),
+    val hourlyStepsByDate: Map<Long, IntArray> = emptyMap(),
     val exerciseSessionsByDate: Map<Long, List<ExerciseSessionSample>> = emptyMap(),
     val bloodPressureReadingsByDate: Map<Long, Int> = emptyMap(),
     val mindfulnessMinutesByDate: Map<Long, Double> = emptyMap(),
@@ -94,6 +97,8 @@ data class HcDailyEvaluation(
 object HealthConnectEvaluator {
 
     const val DEFAULT_STEPS_TARGET = 8000.0
+    const val DEFAULT_ACTIVE_HOURS_TARGET = 8.0
+    const val MIN_WORKOUT_OVERLAP_MILLIS_FOR_ACTIVE_HOUR = 5 * 60_000L
     const val DEFAULT_CHUNK_DAYS = 30
     private const val GRAMS_PER_KG = 1000.0
     private const val GRAMS_PER_LB = 453.59237
@@ -163,6 +168,7 @@ object HealthConnectEvaluator {
             HealthConnectMetric.NONE -> null
             HealthConnectMetric.WEIGHT -> evaluateWeight(habit, dateEpochDay, data)
             HealthConnectMetric.STEPS -> evaluateSteps(habit, dateEpochDay, data)
+            HealthConnectMetric.ACTIVE_HOURS -> evaluateActiveHours(habit, dateEpochDay, data)
             HealthConnectMetric.WALK_SESSION -> evaluateWorkout(
                 habit = habit,
                 dateEpochDay = dateEpochDay,
@@ -441,6 +447,105 @@ object HealthConnectEvaluator {
         }
         val value = total.toDouble()
         val threshold = habit.targetValue ?: DEFAULT_STEPS_TARGET
+        return HcDailyEvaluation(
+            habitId = habit.id,
+            dateEpochDay = dateEpochDay,
+            value = value,
+            completed = habit.comparisonMode.isMet(value, threshold)
+        )
+    }
+
+    fun computeWorkoutHourMask(
+        dateEpochDay: Long,
+        sessions: List<ExerciseSessionSample>,
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): Int {
+        if (sessions.isEmpty()) return 0
+        val timed = sessions.mapNotNull { sample ->
+            val start = sample.startMillis
+            val end = sample.endMillis
+            if (start != null && end != null && end > start) start to end else null
+        }
+        if (timed.isEmpty()) return 0
+        val sortedMerged = timed.sortedBy { it.first }.let { list ->
+            val merged = mutableListOf<Pair<Long, Long>>()
+            var curS = list.first().first
+            var curE = list.first().second
+            for (i in 1 until list.size) {
+                val (ns, ne) = list[i]
+                if (ns <= curE) {
+                    if (ne > curE) curE = ne
+                } else {
+                    merged.add(curS to curE)
+                    curS = ns
+                    curE = ne
+                }
+            }
+            merged.add(curS to curE)
+            merged
+        }
+        val date = LocalDate.ofEpochDay(dateEpochDay)
+        var mask = 0
+        for (h in 0 until 24) {
+            val hourStart = date.atTime(h, 0).atZone(zoneId).toInstant().toEpochMilli()
+            val hourEnd = date.atTime(h, 0).atZone(zoneId).plusHours(1).toInstant().toEpochMilli()
+            var overlap = 0L
+            for ((s, e) in sortedMerged) {
+                val cs = maxOf(s, hourStart)
+                val ce = minOf(e, hourEnd)
+                if (ce > cs) overlap += (ce - cs)
+            }
+            if (overlap >= MIN_WORKOUT_OVERLAP_MILLIS_FOR_ACTIVE_HOUR) {
+                mask = mask or (1 shl h)
+            }
+        }
+        return mask
+    }
+
+    private fun evaluateActiveHours(
+        habit: Habit,
+        dateEpochDay: Long,
+        data: HealthConnectDailyData,
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): HcDailyEvaluation? {
+        val subtype = ActiveHoursSubtype.fromRaw(habit.healthConnectSubtype)
+        val hourlySteps = data.hourlyStepsByDate[dateEpochDay]
+        val allowedSource = normalizeSourcePackage(habit.healthConnectSourcePackage)
+        val workoutMask = if (subtype.includeWorkouts) {
+            val sessions = data.exerciseSessionsByDate[dateEpochDay]
+                .orEmpty()
+                .let { list ->
+                    if (allowedSource == null) list
+                    else list.filter { normalizeSourcePackage(it.sourcePackage) == allowedSource }
+                }
+            computeWorkoutHourMask(dateEpochDay, sessions, zoneId)
+        } else {
+            0
+        }
+
+        if (hourlySteps == null && workoutMask == 0) return null
+
+        var activeHours = 0
+        for (h in 0 until 24) {
+            val steps = hourlySteps?.getOrNull(h) ?: 0
+            val workoutActive = subtype.includeWorkouts && (workoutMask and (1 shl h)) != 0
+            if (steps >= subtype.minStepsPerHour || workoutActive) {
+                activeHours += 1
+            }
+        }
+
+        if (habit.type == HabitType.YES_NO) {
+            if (activeHours <= 0) return null
+            return HcDailyEvaluation(
+                habitId = habit.id,
+                dateEpochDay = dateEpochDay,
+                value = 1.0,
+                completed = true
+            )
+        }
+
+        val value = activeHours.toDouble()
+        val threshold = habit.targetValue ?: DEFAULT_ACTIVE_HOURS_TARGET
         return HcDailyEvaluation(
             habitId = habit.id,
             dateEpochDay = dateEpochDay,

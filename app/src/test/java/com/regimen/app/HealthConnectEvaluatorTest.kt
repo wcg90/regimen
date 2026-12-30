@@ -755,4 +755,61 @@ class HealthConnectEvaluatorTest {
             HealthConnectEvaluator.resolveSourceDisplayName("com.example.unknown", "  ")
         )
     }
+
+    @Test
+    fun activeHoursSupportsThresholdsWorkoutsAndYesNo() {
+        val epochDay = date.toEpochDay()
+        val zone = java.time.ZoneId.systemDefault()
+        val hourly = IntArray(24)
+        hourly[8] = 260
+        hourly[9] = 210
+        hourly[10] = 160
+        hourly[14] = 300
+        val workoutStart = date.atTime(18, 5).atZone(zone).toInstant().toEpochMilli()
+        val workoutEnd = date.atTime(18, 45).atZone(zone).toInstant().toEpochMilli()
+
+        val data = HealthConnectDailyData(
+            hourlyStepsByDate = mapOf(epochDay to hourly),
+            exerciseSessionsByDate = mapOf(
+                epochDay to listOf(
+                    ExerciseSessionSample(
+                        subtypes = setOf(WorkoutSubtype.STRENGTH_TRAINING),
+                        durationMinutes = 40.0,
+                        startMillis = workoutStart,
+                        endMillis = workoutEnd,
+                        sourcePackage = "com.fitbit.FitbitMobile"
+                    )
+                )
+            )
+        )
+
+        val h250 = Habit(
+            id = 50L,
+            name = "Active Hours",
+            type = HabitType.NUMERIC,
+            targetValue = 3.0,
+            unit = "hrs",
+            healthConnectMetric = HealthConnectMetric.ACTIVE_HOURS,
+            healthConnectSubtype = "STEPS_250"
+        )
+        val eval250 = HealthConnectEvaluator.evaluate(h250, epochDay, data)!!
+        assertEquals(3.0, eval250.value, 0.01) // 8am, 2pm, 6pm workout
+        assertTrue(eval250.completed)
+
+        val h250Only = h250.copy(healthConnectSubtype = "STEPS_250_ONLY")
+        val evalOnly = HealthConnectEvaluator.evaluate(h250Only, epochDay, data)!!
+        assertEquals(2.0, evalOnly.value, 0.01) // 8am, 2pm only
+        assertFalse(evalOnly.completed)
+
+        val h150 = h250.copy(healthConnectSubtype = "STEPS_150", targetValue = 5.0)
+        val eval150 = HealthConnectEvaluator.evaluate(h150, epochDay, data)!!
+        assertEquals(5.0, eval150.value, 0.01) // 8, 9, 10, 14, 18 workout
+        assertTrue(eval150.completed)
+
+        val yesNo = h250.copy(type = HabitType.YES_NO)
+        assertTrue(HealthConnectEvaluator.evaluate(yesNo, epochDay, data)!!.completed)
+
+        // Empty day returns null so stale logs prune
+        assertNull(HealthConnectEvaluator.evaluate(h250, epochDay + 1, data))
+    }
 }

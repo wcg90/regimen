@@ -3,8 +3,10 @@ package com.regimen.app.alarms
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.regimen.app.data.model.TimeBlock
@@ -21,7 +23,11 @@ data class ReminderSettings(
     val morningTimeMinutes: Int = DEFAULT_MORNING_MINUTES,
     val afternoonTimeMinutes: Int = DEFAULT_AFTERNOON_MINUTES,
     val eveningTimeMinutes: Int = DEFAULT_EVENING_MINUTES,
-    val bedtimeTimeMinutes: Int = DEFAULT_BEDTIME_MINUTES
+    val bedtimeTimeMinutes: Int = DEFAULT_BEDTIME_MINUTES,
+    val sedentaryNudgeEnabled: Boolean = false,
+    val sedentaryNudgeStartHour: Int = SedentaryNudgePolicy.DEFAULT_START_HOUR,
+    val sedentaryNudgeEndHour: Int = SedentaryNudgePolicy.DEFAULT_END_HOUR,
+    val sedentaryNudgeThresholdHours: Int = SedentaryNudgePolicy.DEFAULT_MIN_INACTIVE_HOURS
 ) {
     fun defaultMinutesFor(block: TimeBlock): Int = when (block) {
         TimeBlock.MORNING -> morningTimeMinutes
@@ -78,7 +84,15 @@ class ReminderPreferences(context: Context) {
             eveningTimeMinutes = (prefs[KEY_EVENING_MINUTES] ?: ReminderSettings.DEFAULT_EVENING_MINUTES)
                 .coerceIn(0, 1439),
             bedtimeTimeMinutes = (prefs[KEY_BEDTIME_MINUTES] ?: ReminderSettings.DEFAULT_BEDTIME_MINUTES)
-                .coerceIn(0, 1439)
+                .coerceIn(0, 1439),
+            sedentaryNudgeEnabled = prefs[KEY_SEDENTARY_NUDGE_ENABLED] ?: false,
+            sedentaryNudgeStartHour = (prefs[KEY_SEDENTARY_NUDGE_START_HOUR]
+                ?: SedentaryNudgePolicy.DEFAULT_START_HOUR).coerceIn(5, 18),
+            sedentaryNudgeEndHour = (prefs[KEY_SEDENTARY_NUDGE_END_HOUR]
+                ?: SedentaryNudgePolicy.DEFAULT_END_HOUR).coerceIn(6, 23),
+            sedentaryNudgeThresholdHours = SedentaryNudgePolicy.sanitizeThresholdHours(
+                prefs[KEY_SEDENTARY_NUDGE_THRESHOLD_HOURS]
+            )
         )
     }
 
@@ -228,6 +242,37 @@ class ReminderPreferences(context: Context) {
         }
     }
 
+    suspend fun setSedentaryNudgeEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_SEDENTARY_NUDGE_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setSedentaryNudgeWindow(startHour: Int, endHour: Int) {
+        val safeStart = startHour.coerceIn(5, 18)
+        val safeEnd = endHour.coerceIn(safeStart + 1, 23)
+        dataStore.edit { prefs ->
+            prefs[KEY_SEDENTARY_NUDGE_START_HOUR] = safeStart
+            prefs[KEY_SEDENTARY_NUDGE_END_HOUR] = safeEnd
+        }
+    }
+
+    suspend fun setSedentaryNudgeThresholdHours(hours: Int) {
+        dataStore.edit { prefs ->
+            prefs[KEY_SEDENTARY_NUDGE_THRESHOLD_HOURS] = SedentaryNudgePolicy.sanitizeThresholdHours(hours)
+        }
+    }
+
+    suspend fun getLastSedentaryNudgeEpochMs(): Long {
+        return dataStore.data.first()[KEY_LAST_SEDENTARY_NUDGE_EPOCH_MS] ?: 0L
+    }
+
+    suspend fun setLastSedentaryNudgeEpochMs(epochMs: Long) {
+        dataStore.edit { prefs ->
+            prefs[KEY_LAST_SEDENTARY_NUDGE_EPOCH_MS] = epochMs
+        }
+    }
+
     companion object {
         private val KEY_SNOOZE_MINUTES = intPreferencesKey("snooze_minutes")
         private val KEY_MORNING_MINUTES = intPreferencesKey("morning_time_minutes")
@@ -235,5 +280,10 @@ class ReminderPreferences(context: Context) {
         private val KEY_EVENING_MINUTES = intPreferencesKey("evening_time_minutes")
         private val KEY_BEDTIME_MINUTES = intPreferencesKey("bedtime_time_minutes")
         private val KEY_ALERTED_LOW_SUPPLY_MED_IDS = stringSetPreferencesKey("low_supply_alerted_med_ids")
+        private val KEY_SEDENTARY_NUDGE_ENABLED = booleanPreferencesKey("sedentary_nudge_enabled")
+        private val KEY_SEDENTARY_NUDGE_START_HOUR = intPreferencesKey("sedentary_nudge_start_hour")
+        private val KEY_SEDENTARY_NUDGE_END_HOUR = intPreferencesKey("sedentary_nudge_end_hour")
+        private val KEY_SEDENTARY_NUDGE_THRESHOLD_HOURS = intPreferencesKey("sedentary_nudge_threshold_hours")
+        private val KEY_LAST_SEDENTARY_NUDGE_EPOCH_MS = longPreferencesKey("last_sedentary_nudge_epoch_ms")
     }
 }

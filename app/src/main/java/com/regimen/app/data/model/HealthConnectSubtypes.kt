@@ -38,3 +38,21 @@ enum class NutritionSubtype(
         }
     }
 }
+
+enum class ActiveHoursSubtype(
+    val displayName: String,
+    val minStepsPerHour: Int,
+    val includeWorkouts: Boolean
+) {
+    STEPS_250("250+ steps/hr (incl. workouts)", 250, true),
+    STEPS_200("200+ steps/hr (incl. workouts)", 200, true),
+    STEPS_150("150+ steps/hr (incl. workouts)", 150, true),
+    STEPS_250_ONLY("250+ steps/hr (steps only)", 250, false);
+
+    companion object {
+        fun fromRaw(raw: String?): ActiveHoursSubtype {
+            if (raw.isNullOrBlank()) return STEPS_250
+            return entries.firstOrNull { it.name == raw } ?: STEPS_250
+        }
+    }
+}

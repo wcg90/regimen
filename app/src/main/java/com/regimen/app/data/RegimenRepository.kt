@@ -7,6 +7,7 @@ import com.regimen.app.data.entity.HabitLog
 import com.regimen.app.data.entity.MedLog
 import com.regimen.app.data.entity.MedSchedule
 import com.regimen.app.data.entity.Medication
+import com.regimen.app.data.model.ActiveHoursSubtype
 import com.regimen.app.data.model.HabitComparisonMode
 import com.regimen.app.data.model.HabitLogSource
 import com.regimen.app.data.model.HabitType
@@ -625,6 +626,7 @@ class RegimenRepository(
         val cleanSubtype = when (habit.healthConnectMetric) {
             HealthConnectMetric.WORKOUT -> WorkoutSubtype.fromRaw(habit.healthConnectSubtype).name
             HealthConnectMetric.NUTRITION -> NutritionSubtype.fromRaw(habit.healthConnectSubtype).name
+            HealthConnectMetric.ACTIVE_HOURS -> ActiveHoursSubtype.fromRaw(habit.healthConnectSubtype).name
             else -> null
         }
         val cleanSourcePackage = if (habit.healthConnectMetric == HealthConnectMetric.NONE) {

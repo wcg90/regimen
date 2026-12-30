@@ -77,7 +77,7 @@ object HealthConnectPermissions {
     fun permissionForMetric(metric: HealthConnectMetric): String? = when (metric) {
         HealthConnectMetric.NONE -> null
         HealthConnectMetric.WEIGHT -> READ_WEIGHT
-        HealthConnectMetric.STEPS -> READ_STEPS
+        HealthConnectMetric.STEPS, HealthConnectMetric.ACTIVE_HOURS -> READ_STEPS
         HealthConnectMetric.WALK_SESSION, HealthConnectMetric.WORKOUT -> READ_EXERCISE
         HealthConnectMetric.BLOOD_PRESSURE -> READ_BLOOD_PRESSURE
         HealthConnectMetric.MINDFULNESS -> READ_MINDFULNESS

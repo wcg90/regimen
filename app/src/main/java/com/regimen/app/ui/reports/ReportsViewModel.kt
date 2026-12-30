@@ -495,6 +495,24 @@ class ReportsViewModel(
         }
     }
 
+    fun setSedentaryNudgeEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            reminderPreferences.setSedentaryNudgeEnabled(enabled)
+        }
+    }
+
+    fun setSedentaryNudgeThresholdHours(hours: Int) {
+        viewModelScope.launch {
+            reminderPreferences.setSedentaryNudgeThresholdHours(hours)
+        }
+    }
+
+    fun setSedentaryNudgeWindow(startHour: Int, endHour: Int) {
+        viewModelScope.launch {
+            reminderPreferences.setSedentaryNudgeWindow(startHour, endHour)
+        }
+    }
+
     private data class ReportDataSnapshot(
         val medications: List<com.regimen.app.data.entity.Medication>,
         val schedules: List<com.regimen.app.data.entity.MedSchedule>,

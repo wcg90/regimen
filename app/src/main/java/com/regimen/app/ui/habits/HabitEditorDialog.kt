@@ -44,6 +44,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.regimen.app.alarms.ReminderSettings
 import com.regimen.app.data.entity.Habit
+import com.regimen.app.data.model.ActiveHoursSubtype
 import com.regimen.app.data.model.HabitComparisonMode
 import com.regimen.app.data.model.HabitFrequencyType
 import com.regimen.app.data.model.HabitType
@@ -310,6 +311,8 @@ fun HabitEditorDialog(
                                             WorkoutSubtype.fromRaw(healthConnectSubtype).name
                                         HealthConnectMetric.NUTRITION ->
                                             NutritionSubtype.fromRaw(healthConnectSubtype).name
+                                        HealthConnectMetric.ACTIVE_HOURS ->
+                                            ActiveHoursSubtype.fromRaw(healthConnectSubtype).name
                                         else -> null
                                     }
                                     healthConnectSubtype = nextSubtype
@@ -394,6 +397,43 @@ fun HabitEditorDialog(
                                         if (type == HabitType.NUMERIC) {
                                             applyAutoDefaults(healthConnectMetric, subtype.name)
                                         }
+                                    }
+                                )
+                            }
+                        }
+                    }
+                } else if (healthConnectMetric == HealthConnectMetric.ACTIVE_HOURS) {
+                    val selectedActiveHours = ActiveHoursSubtype.fromRaw(healthConnectSubtype)
+                    Text(
+                        text = "Hourly threshold",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = { showSubtypeMenu = true },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = selectedActiveHours.displayName,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Icon(Icons.Rounded.ArrowDropDown, contentDescription = null)
+                        }
+                        DropdownMenu(
+                            expanded = showSubtypeMenu,
+                            onDismissRequest = { showSubtypeMenu = false },
+                            modifier = Modifier.heightIn(max = 300.dp)
+                        ) {
+                            ActiveHoursSubtype.entries.forEach { subtype ->
+                                DropdownMenuItem(
+                                    text = { Text(subtype.displayName) },
+                                    trailingIcon = if (selectedActiveHours == subtype) {
+                                        { Icon(Icons.Rounded.Check, contentDescription = null) }
+                                    } else null,
+                                    onClick = {
+                                        showSubtypeMenu = false
+                                        healthConnectSubtype = subtype.name
                                     }
                                 )
                             }
@@ -593,6 +633,8 @@ fun HabitEditorDialog(
                                 WorkoutSubtype.fromRaw(healthConnectSubtype).name
                             HealthConnectMetric.NUTRITION ->
                                 NutritionSubtype.fromRaw(healthConnectSubtype).name
+                            HealthConnectMetric.ACTIVE_HOURS ->
+                                ActiveHoursSubtype.fromRaw(healthConnectSubtype).name
                             else -> null
                         },
                         comparisonMode = if (type == HabitType.NUMERIC) {

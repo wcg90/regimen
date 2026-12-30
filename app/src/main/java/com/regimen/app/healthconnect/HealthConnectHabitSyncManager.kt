@@ -1,6 +1,7 @@
 package com.regimen.app.healthconnect
 
 import android.content.Context
+import android.health.connect.AggregateRecordsGroupedByDurationResponse
 import android.health.connect.AggregateRecordsGroupedByPeriodResponse
 import android.health.connect.AggregateRecordsRequest
 import android.health.connect.AggregateRecordsResponse
@@ -36,6 +37,7 @@ import androidx.annotation.RequiresApi
 import com.regimen.app.data.RegimenDatabase
 import com.regimen.app.data.RegimenRepository
 import com.regimen.app.data.entity.Habit
+import com.regimen.app.data.model.ActiveHoursSubtype
 import com.regimen.app.data.model.HabitType
 import com.regimen.app.data.model.HealthConnectMetric
 import com.regimen.app.data.model.NutritionSubtype
@@ -590,7 +592,8 @@ class HealthConnectHabitSyncManager(
                     counts.putAll(MindfulnessReader.discoverPackageCounts(this, startInstant, endInstant))
                 }
             }
-            HealthConnectMetric.STEPS -> collectAggregatedOrigins(StepsRecord.STEPS_COUNT_TOTAL)
+            HealthConnectMetric.STEPS, HealthConnectMetric.ACTIVE_HOURS ->
+                collectAggregatedOrigins(StepsRecord.STEPS_COUNT_TOTAL)
             HealthConnectMetric.DISTANCE -> collectAggregatedOrigins(DistanceRecord.DISTANCE_TOTAL)
             HealthConnectMetric.ACTIVE_CALORIES ->
                 collectAggregatedOrigins(ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL)
@@ -717,6 +720,12 @@ class HealthConnectHabitSyncManager(
             }
         } else emptyMap()
 
+        val hourlyStepsByDate = if (canReadMetric(neededMetrics, HealthConnectMetric.ACTIVE_HOURS)) {
+            runMetricRead(neededMetrics, HealthConnectMetric.ACTIVE_HOURS, metricErrors = metricErrors, fallback = emptyMap()) {
+                readHourlyStepsByDate(manager, startDate, endDate, zone, sourcePackage)
+            }
+        } else emptyMap()
+
         val exerciseSessionsByDate = if (
             canReadMetric(neededMetrics, HealthConnectMetric.WORKOUT) ||
             canReadMetric(neededMetrics, HealthConnectMetric.WALK_SESSION)
@@ -729,6 +738,16 @@ class HealthConnectHabitSyncManager(
                 fallback = emptyMap()
             ) {
                 readExerciseSessionsByDate(startInstant, endInstant, zone, sourcePackage)
+            }
+        } else if (
+            HealthConnectMetric.ACTIVE_HOURS in neededMetrics &&
+            HealthConnectPermissions.hasPermission(appContext, HealthConnectPermissions.READ_EXERCISE)
+        ) {
+            runCatching {
+                readExerciseSessionsByDate(startInstant, endInstant, zone, sourcePackage)
+            }.getOrElse { t ->
+                if (t is CancellationException) throw t
+                emptyMap()
             }
         } else emptyMap()
 
@@ -836,6 +855,7 @@ class HealthConnectHabitSyncManager(
             },
             weightRecordsByDate = weightSamplesByDate,
             stepsByDate = stepsByDate,
+            hourlyStepsByDate = hourlyStepsByDate,
             exerciseSessionsByDate = exerciseSessionsByDate,
             bloodPressureReadingsByDate = bloodPressureReadingsByDate,
             mindfulnessMinutesByDate = mindfulnessMinutesByDate,
@@ -1295,6 +1315,129 @@ class HealthConnectHabitSyncManager(
         }
 
     @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    suspend fun readTodayHourlyActivity(
+        sourcePackage: String? = null,
+        includeWorkouts: Boolean = true,
+        zone: ZoneId = ZoneId.systemDefault()
+    ): Pair<IntArray, Int>? {
+        if (!HealthConnectPermissions.isSupported(appContext)) return null
+        if (!HealthConnectPermissions.hasPermission(appContext, HealthConnectPermissions.READ_STEPS)) return null
+        val manager = appContext.getSystemService(HealthConnectManager::class.java) ?: return null
+        val today = LocalDate.now(zone)
+        val epochDay = today.toEpochDay()
+        val hourlyMap = runCatching {
+            readHourlyStepsByDate(manager, today, today, zone, sourcePackage)
+        }.getOrNull() ?: return null
+        val hourlySteps = hourlyMap[epochDay] ?: IntArray(24)
+        val workoutMask = if (includeWorkouts &&
+            HealthConnectPermissions.hasPermission(appContext, HealthConnectPermissions.READ_EXERCISE)
+        ) {
+            val start = today.atStartOfDay(zone).toInstant()
+            val end = today.plusDays(1).atStartOfDay(zone).toInstant()
+            val sessions = runCatching {
+                readExerciseSessionsByDate(start, end, zone, sourcePackage)[epochDay].orEmpty()
+            }.getOrDefault(emptyList())
+            HealthConnectEvaluator.computeWorkoutHourMask(epochDay, sessions, zone)
+        } else {
+            0
+        }
+        return hourlySteps to workoutMask
+    }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private suspend fun readHourlyStepsByDate(
+        manager: HealthConnectManager,
+        startDate: LocalDate,
+        endDate: LocalDate,
+        zone: ZoneId,
+        sourcePackage: String? = null
+    ): Map<Long, IntArray> {
+        val result = mutableMapOf<Long, IntArray>()
+        var chunkStart = startDate
+        while (!chunkStart.isAfter(endDate)) {
+            val candidateEnd = chunkStart.plusDays((HOURLY_CHUNK_DAYS - 1).toLong())
+            val chunkEnd = if (candidateEnd.isAfter(endDate)) endDate else candidateEnd
+            val startInstant = chunkStart.atStartOfDay(zone).toInstant()
+            val endInstant = chunkEnd.plusDays(1).atStartOfDay(zone).toInstant()
+            val rangeFilter = TimeInstantRangeFilter.Builder()
+                .setStartTime(startInstant)
+                .setEndTime(endInstant)
+                .build()
+            val reqBuilder = AggregateRecordsRequest.Builder<Long>(rangeFilter)
+                .addAggregationType(StepsRecord.STEPS_COUNT_TOTAL)
+            if (sourcePackage != null) {
+                reqBuilder.addDataOriginsFilter(DataOrigin.Builder().setPackageName(sourcePackage).build())
+            }
+            try {
+                val buckets = aggregateByDuration(manager, reqBuilder.build(), Duration.ofHours(1))
+                for (bucket in buckets) {
+                    val count = bucket.get(StepsRecord.STEPS_COUNT_TOTAL) ?: continue
+                    if (count <= 0L) continue
+                    val zoned = bucket.startTime.atZone(zone)
+                    val date = zoned.toLocalDate()
+                    if (date.isBefore(startDate) || date.isAfter(endDate)) continue
+                    val arr = result.getOrPut(date.toEpochDay()) { IntArray(24) }
+                    arr[zoned.hour] += count.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                }
+            } catch (sec: SecurityException) {
+                throw sec
+            } catch (hc: HealthConnectException) {
+                if (hc.errorCode == HealthConnectException.ERROR_SECURITY) throw hc
+                val records = readAllPages(StepsRecord::class.java, startInstant, endInstant, sourcePackage)
+                for (rec in records) {
+                    val recZone = rec.startZoneOffset ?: zone
+                    val zoned = rec.startTime.atZone(recZone)
+                    val date = zoned.toLocalDate()
+                    if (date.isBefore(startDate) || date.isAfter(endDate)) continue
+                    val arr = result.getOrPut(date.toEpochDay()) { IntArray(24) }
+                    arr[zoned.hour] += rec.count.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (_: Exception) {
+                val records = readAllPages(StepsRecord::class.java, startInstant, endInstant, sourcePackage)
+                for (rec in records) {
+                    val recZone = rec.startZoneOffset ?: zone
+                    val zoned = rec.startTime.atZone(recZone)
+                    val date = zoned.toLocalDate()
+                    if (date.isBefore(startDate) || date.isAfter(endDate)) continue
+                    val arr = result.getOrPut(date.toEpochDay()) { IntArray(24) }
+                    arr[zoned.hour] += rec.count.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                }
+            }
+            chunkStart = chunkEnd.plusDays(1)
+        }
+        return result
+    }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private suspend fun <T> aggregateByDuration(
+        manager: HealthConnectManager,
+        request: AggregateRecordsRequest<T>,
+        duration: Duration
+    ): List<AggregateRecordsGroupedByDurationResponse<T>> =
+        suspendCancellableCoroutine { continuation ->
+            manager.aggregateGroupByDuration(
+                request,
+                duration,
+                Dispatchers.IO.asExecutor(),
+                object : OutcomeReceiver<List<AggregateRecordsGroupedByDurationResponse<T>>, HealthConnectException> {
+                    override fun onResult(result: List<AggregateRecordsGroupedByDurationResponse<T>>) {
+                        if (continuation.isActive) {
+                            continuation.resume(result)
+                        }
+                    }
+
+                    override fun onError(error: HealthConnectException) {
+                        if (continuation.isActive) {
+                            continuation.resumeWithException(error)
+                        }
+                    }
+                }
+            )
+        }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     private suspend fun <T> aggregateSingle(
         manager: HealthConnectManager,
         request: AggregateRecordsRequest<T>
@@ -1459,6 +1602,7 @@ class HealthConnectHabitSyncManager(
 
     companion object {
         private const val THROTTLE_MILLIS = 60_000L
+        private const val HOURLY_CHUNK_DAYS = 7
         private const val MAX_RESYNC_DAYS = 1095
         private const val MAX_DISCOVERY_PAGES = 3
         private const val SMALL_CALORIES_PER_KCAL = 1000.0

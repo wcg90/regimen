@@ -1,3 +1,2 @@
-- Adds off-schedule and extra dose logging for any active scheduled medication without changing its recurring schedule.
-- Adds quick access from the Log Dose button, medication calendar sheet, card menu, and Manage Medications dialog.
-- Separates off-schedule doses from PRN counts in Today, Reports, and Gemini/CSV exports, showing per-medication off-schedule totals.
+- Adds Active Hours as a Health Connect habit metric with configurable hourly step thresholds (150–250 steps/hr) and optional workout overlap credit.
+- Adds opt-in Movement Nudges in Settings to gently alert after 2–3 consecutive inactive hours during your daytime window when your Active Hours habit is still open.

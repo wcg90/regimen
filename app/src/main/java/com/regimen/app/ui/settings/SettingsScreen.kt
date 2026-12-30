@@ -63,6 +63,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.regimen.app.alarms.ReminderSettings
+import com.regimen.app.alarms.SedentaryNudgePolicy
 import com.regimen.app.backup.AutoBackupSettings
 import com.regimen.app.backup.BackupManager
 import com.regimen.app.data.model.TimeBlock
@@ -405,6 +406,63 @@ fun SettingsScreen(
                                 actionLabel = if (state.hasAnyHealthConnectPermission) "Manage" else "Connect",
                                 onAction = onRequestHealthConnectPermissions
                             )
+                            HorizontalDivider()
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Movement Nudges",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Gentle alert after consecutive inactive hours when you have an Active Hours habit",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = state.reminderSettings.sedentaryNudgeEnabled,
+                                    onCheckedChange = viewModel::setSedentaryNudgeEnabled
+                                )
+                            }
+                            if (state.reminderSettings.sedentaryNudgeEnabled) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    SedentaryNudgePolicy.ALLOWED_THRESHOLD_HOURS.forEach { hours ->
+                                        FilterChip(
+                                            selected = state.reminderSettings.sedentaryNudgeThresholdHours == hours,
+                                            onClick = { viewModel.setSedentaryNudgeThresholdHours(hours) },
+                                            label = { Text("After ${hours}h still") }
+                                        )
+                                    }
+                                    val isDefaultWindow =
+                                        state.reminderSettings.sedentaryNudgeStartHour == 9 &&
+                                            state.reminderSettings.sedentaryNudgeEndHour == 20
+                                    FilterChip(
+                                        selected = isDefaultWindow,
+                                        onClick = { viewModel.setSedentaryNudgeWindow(9, 20) },
+                                        label = { Text("9a–8p") }
+                                    )
+                                    FilterChip(
+                                        selected = state.reminderSettings.sedentaryNudgeStartHour == 8 &&
+                                            state.reminderSettings.sedentaryNudgeEndHour == 18,
+                                        onClick = { viewModel.setSedentaryNudgeWindow(8, 18) },
+                                        label = { Text("8a–6p") }
+                                    )
+                                    FilterChip(
+                                        selected = state.reminderSettings.sedentaryNudgeStartHour == 10 &&
+                                            state.reminderSettings.sedentaryNudgeEndHour == 21,
+                                        onClick = { viewModel.setSedentaryNudgeWindow(10, 21) },
+                                        label = { Text("10a–9p") }
+                                    )
+                                }
+                            }
                             if (state.healthConnectSyncIssues.isNotEmpty()) {
                                 val hasSyncError = state.healthConnectSyncIssues.any {
                                     it.kind == HabitSyncIssueKind.SYNC_ERROR

@@ -8,6 +8,7 @@ enum class HealthConnectMetric(val displayName: String) {
     NUTRITION("Nutrition"),
     HYDRATION("Hydration"),
     STEPS("Steps"),
+    ACTIVE_HOURS("Active Hours"),
     DISTANCE("Distance"),
     ACTIVE_CALORIES("Active Calories"),
     FLOORS_CLIMBED("Floors Climbed"),
@@ -21,6 +22,7 @@ enum class HealthConnectMetric(val displayName: String) {
     fun displaySummary(subtype: String? = null): String = when (this) {
         WORKOUT -> "Workout (${WorkoutSubtype.fromRaw(subtype).displayName})"
         NUTRITION -> "Nutrition (${NutritionSubtype.fromRaw(subtype).displayName})"
+        ACTIVE_HOURS -> "Active Hours (${ActiveHoursSubtype.fromRaw(subtype).displayName})"
         else -> displayName
     }
 
@@ -32,6 +34,7 @@ enum class HealthConnectMetric(val displayName: String) {
         NUTRITION -> NutritionSubtype.fromRaw(subtype).defaultUnit
         HYDRATION -> "oz"
         STEPS -> "steps"
+        ACTIVE_HOURS -> "hrs"
         DISTANCE -> "mi"
         ACTIVE_CALORIES -> "kcal"
         FLOORS_CLIMBED -> "floors"
@@ -50,6 +53,7 @@ enum class HealthConnectMetric(val displayName: String) {
         NUTRITION -> NutritionSubtype.fromRaw(subtype).defaultTarget
         HYDRATION -> 64.0
         STEPS -> 8000.0
+        ACTIVE_HOURS -> 8.0
         DISTANCE -> 3.0
         ACTIVE_CALORIES -> 400.0
         FLOORS_CLIMBED -> 10.0

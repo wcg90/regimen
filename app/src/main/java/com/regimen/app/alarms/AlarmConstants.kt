@@ -39,6 +39,7 @@ object AlarmConstants {
 
     const val REFILL_ALERT_NOTIFICATION_ID = 60_000_001
     const val MIDNIGHT_ROLLOVER_REQUEST_CODE = 60_000_010
+    const val SEDENTARY_NUDGE_NOTIFICATION_ID = 60_000_020
 
     private const val STRIDE = 100
 
