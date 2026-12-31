@@ -10,6 +10,7 @@ import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
 import androidx.glance.LocalContext
 import androidx.glance.LocalSize
+import androidx.glance.action.Action
 import androidx.glance.action.actionParametersOf
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
@@ -114,13 +115,15 @@ class NextUpWidget : GlanceAppWidget() {
     }
 
     @Composable
-    private fun NextUpContent(
+    internal fun NextUpContent(
         queue: List<NextUpItem>,
         showSingleCard: Boolean,
-        isCompactWidth: Boolean
+        isCompactWidth: Boolean,
+        openActionOverride: Action? = null
     ) {
         if (queue.isEmpty()) {
-            val openMedsAction = openTabAction(LocalContext.current, RegimenDestination.MEDS.route)
+            val openMedsAction = openActionOverride
+                ?: openTabAction(LocalContext.current, RegimenDestination.MEDS.route)
             Box(
                 modifier = GlanceModifier
                     .regimenWidgetSurface()
@@ -138,7 +141,8 @@ class NextUpWidget : GlanceAppWidget() {
                 moreCount = (queue.size - 1).coerceAtLeast(0),
                 isSingleCard = true,
                 isCompactWidth = isCompactWidth,
-                modifier = GlanceModifier.regimenWidgetSurface()
+                modifier = GlanceModifier.regimenWidgetSurface(),
+                openActionOverride = openActionOverride
             )
         } else {
             Column(
@@ -157,7 +161,8 @@ class NextUpWidget : GlanceAppWidget() {
                                 item = item,
                                 isSingleCard = false,
                                 isCompactWidth = isCompactWidth,
-                                modifier = GlanceModifier.fillMaxWidth()
+                                modifier = GlanceModifier.fillMaxWidth(),
+                                openActionOverride = openActionOverride
                             )
                         }
                     }
@@ -172,7 +177,8 @@ class NextUpWidget : GlanceAppWidget() {
         moreCount: Int = 0,
         isSingleCard: Boolean,
         isCompactWidth: Boolean,
-        modifier: GlanceModifier = GlanceModifier
+        modifier: GlanceModifier = GlanceModifier,
+        openActionOverride: Action? = null
     ) {
         val rowModifier = if (isSingleCard) {
             modifier.padding(
@@ -191,7 +197,8 @@ class NextUpWidget : GlanceAppWidget() {
             is NextUpItem.MedGroup -> RegimenDestination.MEDS.route
             is NextUpItem.HabitTask -> RegimenDestination.HABITS.route
         }
-        val openItemAction = openTabAction(LocalContext.current, targetRoute)
+        val openItemAction = openActionOverride
+            ?: openTabAction(LocalContext.current, targetRoute)
         Row(
             modifier = rowModifier,
             verticalAlignment = Alignment.CenterVertically

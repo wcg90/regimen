@@ -1,2 +1,1 @@
-- Adds Active Hours as a Health Connect habit metric with configurable hourly step thresholds (150–250 steps/hr) and optional workout overlap credit.
-- Adds opt-in Movement Nudges in Settings to gently alert after 2–3 consecutive inactive hours during your daytime window when your Active Hours habit is still open.
+- Updates Jetpack Compose and WorkManager dependencies and adds automated Glance widget tests.

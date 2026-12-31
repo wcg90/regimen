@@ -10,6 +10,7 @@ import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
 import androidx.glance.LocalContext
 import androidx.glance.LocalSize
+import androidx.glance.action.Action
 import androidx.glance.action.ActionParameters
 import androidx.glance.action.actionParametersOf
 import androidx.glance.action.clickable
@@ -46,7 +47,7 @@ import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.ZoneId
 
-private data class WidgetHabitRow(
+internal data class WidgetHabitRow(
     val habitId: Long,
     val name: String,
     val type: HabitType,
@@ -57,7 +58,7 @@ private data class WidgetHabitRow(
     val reminderTimeMinutes: Int?
 )
 
-private data class HabitsWidgetSnapshot(
+internal data class HabitsWidgetSnapshot(
     val habits: List<WidgetHabitRow>,
     val completedCount: Int,
     val totalActiveCount: Int
@@ -135,12 +136,14 @@ class HabitsWidget : GlanceAppWidget() {
     }
 
     @Composable
-    private fun HabitsWidgetContent(
+    internal fun HabitsWidgetContent(
         snapshot: HabitsWidgetSnapshot,
         showSingleCard: Boolean,
-        isCompactWidth: Boolean
+        isCompactWidth: Boolean,
+        openActionOverride: Action? = null
     ) {
-        val openHabitsAction = openTabAction(LocalContext.current, RegimenDestination.HABITS.route)
+        val openHabitsAction = openActionOverride
+            ?: openTabAction(LocalContext.current, RegimenDestination.HABITS.route)
         if (snapshot.totalActiveCount == 0) {
             Box(
                 modifier = GlanceModifier
@@ -176,7 +179,8 @@ class HabitsWidget : GlanceAppWidget() {
                 moreCount = (pendingHabits.size - 1).coerceAtLeast(0),
                 isSingleCard = true,
                 isCompactWidth = isCompactWidth,
-                modifier = GlanceModifier.regimenWidgetSurface()
+                modifier = GlanceModifier.regimenWidgetSurface(),
+                openActionOverride = openHabitsAction
             )
         } else {
             Column(
@@ -220,7 +224,8 @@ class HabitsWidget : GlanceAppWidget() {
                                 habit = habit,
                                 isSingleCard = false,
                                 isCompactWidth = isCompactWidth,
-                                modifier = GlanceModifier.fillMaxWidth()
+                                modifier = GlanceModifier.fillMaxWidth(),
+                                openActionOverride = openHabitsAction
                             )
                         }
                     }
@@ -235,7 +240,8 @@ class HabitsWidget : GlanceAppWidget() {
         moreCount: Int = 0,
         isSingleCard: Boolean,
         isCompactWidth: Boolean,
-        modifier: GlanceModifier
+        modifier: GlanceModifier,
+        openActionOverride: Action? = null
     ) {
         val rowModifier = if (isSingleCard) {
             modifier.padding(
@@ -250,7 +256,8 @@ class HabitsWidget : GlanceAppWidget() {
                 .cornerRadius(16.dp)
                 .padding(horizontal = 12.dp, vertical = 8.dp)
         }
-        val openHabitsAction = openTabAction(LocalContext.current, RegimenDestination.HABITS.route)
+        val openHabitsAction = openActionOverride
+            ?: openTabAction(LocalContext.current, RegimenDestination.HABITS.route)
         Row(
             modifier = rowModifier,
             verticalAlignment = Alignment.CenterVertically

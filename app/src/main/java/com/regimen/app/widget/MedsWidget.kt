@@ -10,6 +10,7 @@ import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
 import androidx.glance.LocalContext
 import androidx.glance.LocalSize
+import androidx.glance.action.Action
 import androidx.glance.action.ActionParameters
 import androidx.glance.action.actionParametersOf
 import androidx.glance.action.clickable
@@ -50,7 +51,7 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 
-private data class WidgetMedGroupRow(
+internal data class WidgetMedGroupRow(
     val timeBlock: TimeBlock,
     val dueMinutes: Int,
     val pendingCount: Int,
@@ -58,7 +59,7 @@ private data class WidgetMedGroupRow(
     val medNamesSummary: String
 )
 
-private data class MedsWidgetSnapshot(
+internal data class MedsWidgetSnapshot(
     val pendingGroups: List<WidgetMedGroupRow>,
     val totalTodayCount: Int,
     val takenTodayCount: Int
@@ -156,12 +157,14 @@ class MedsWidget : GlanceAppWidget() {
     }
 
     @Composable
-    private fun MedsWidgetContent(
+    internal fun MedsWidgetContent(
         snapshot: MedsWidgetSnapshot,
         showSingleCard: Boolean,
-        isCompactWidth: Boolean
+        isCompactWidth: Boolean,
+        openActionOverride: Action? = null
     ) {
-        val openMedsAction = openTabAction(LocalContext.current, RegimenDestination.MEDS.route)
+        val openMedsAction = openActionOverride
+            ?: openTabAction(LocalContext.current, RegimenDestination.MEDS.route)
         if (snapshot.totalTodayCount == 0) {
             Box(
                 modifier = GlanceModifier
@@ -191,7 +194,8 @@ class MedsWidget : GlanceAppWidget() {
                 moreCount = (snapshot.pendingGroups.size - 1).coerceAtLeast(0),
                 isSingleCard = true,
                 isCompactWidth = isCompactWidth,
-                modifier = GlanceModifier.regimenWidgetSurface()
+                modifier = GlanceModifier.regimenWidgetSurface(),
+                openActionOverride = openMedsAction
             )
         } else {
             Column(
@@ -235,7 +239,8 @@ class MedsWidget : GlanceAppWidget() {
                                 group = group,
                                 isSingleCard = false,
                                 isCompactWidth = isCompactWidth,
-                                modifier = GlanceModifier.fillMaxWidth()
+                                modifier = GlanceModifier.fillMaxWidth(),
+                                openActionOverride = openMedsAction
                             )
                         }
                     }
@@ -250,7 +255,8 @@ class MedsWidget : GlanceAppWidget() {
         moreCount: Int = 0,
         isSingleCard: Boolean,
         isCompactWidth: Boolean,
-        modifier: GlanceModifier
+        modifier: GlanceModifier,
+        openActionOverride: Action? = null
     ) {
         val rowModifier = if (isSingleCard) {
             modifier.padding(
@@ -265,7 +271,8 @@ class MedsWidget : GlanceAppWidget() {
                 .cornerRadius(16.dp)
                 .padding(horizontal = 12.dp, vertical = 8.dp)
         }
-        val openMedsAction = openTabAction(LocalContext.current, RegimenDestination.MEDS.route)
+        val openMedsAction = openActionOverride
+            ?: openTabAction(LocalContext.current, RegimenDestination.MEDS.route)
         Row(
             modifier = rowModifier,
             verticalAlignment = Alignment.CenterVertically
