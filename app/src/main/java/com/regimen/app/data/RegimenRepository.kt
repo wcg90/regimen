@@ -2,12 +2,18 @@ package com.regimen.app.data
 
 import androidx.room.withTransaction
 import com.regimen.app.alarms.AlarmTimeCalculator
+import com.regimen.app.data.entity.Glp1Shot
+import com.regimen.app.data.entity.Glp1ShotVialUsage
+import com.regimen.app.data.entity.Glp1Vial
 import com.regimen.app.data.entity.Habit
 import com.regimen.app.data.entity.HabitLog
 import com.regimen.app.data.entity.MedLog
 import com.regimen.app.data.entity.MedSchedule
 import com.regimen.app.data.entity.Medication
 import com.regimen.app.data.model.ActiveHoursSubtype
+import com.regimen.app.data.model.DaysOfWeekMask
+import com.regimen.app.data.model.Glp1Compound
+import com.regimen.app.data.model.Glp1VialStatus
 import com.regimen.app.data.model.HabitComparisonMode
 import com.regimen.app.data.model.HabitLogSource
 import com.regimen.app.data.model.HabitType
@@ -16,11 +22,27 @@ import com.regimen.app.data.model.MedLogStatus
 import com.regimen.app.data.model.NutritionSubtype
 import com.regimen.app.data.model.TimeBlock
 import com.regimen.app.data.model.WorkoutSubtype
+import com.regimen.app.domain.Glp1CsvImportPreview
+import com.regimen.app.domain.Glp1DosingCalculator
 import com.regimen.app.healthconnect.HealthConnectEvaluator
 import kotlinx.coroutines.flow.Flow
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+
+data class ShotVialAllocationInput(
+    val vialId: Long,
+    val amountMg: Double,
+    val unitsDrawn: Double? = null
+)
+
+data class Glp1CsvImportResult(
+    val vialsInserted: Int,
+    val shotsInserted: Int,
+    val usagesInserted: Int,
+    val linkedMedicationId: Long?,
+    val createdMedication: Boolean
+)
 
 class RegimenRepository(
     private val database: RegimenDatabase,
@@ -32,6 +54,7 @@ class RegimenRepository(
     private val logDao = database.medLogDao()
     private val habitDao = database.habitDao()
     private val habitLogDao = database.habitLogDao()
+    private val glp1Dao = database.glp1Dao()
 
     fun observeAllMedications(): Flow<List<Medication>> = medicationDao.observeAll()
 
@@ -1082,4 +1105,454 @@ class RegimenRepository(
         habitLogDao.deleteById(existing.id)
         true
     }
+
+    // region GLP-1 Tracking
+
+    fun observeAllGlp1Vials(): Flow<List<Glp1Vial>> = glp1Dao.observeAllVials()
+
+    fun observeAllGlp1Shots(): Flow<List<Glp1Shot>> = glp1Dao.observeAllShots()
+
+    fun observeAllGlp1ShotVialUsages(): Flow<List<Glp1ShotVialUsage>> =
+        glp1Dao.observeAllShotVialUsages()
+
+    suspend fun saveGlp1Vial(vial: Glp1Vial): Long {
+        val clean = vial.copy(
+            vialNumber = vial.vialNumber.trim().ifEmpty { "#1" },
+            customCompoundName = vial.customCompoundName?.trim()?.takeIf { it.isNotEmpty() },
+            blend = vial.blend?.trim()?.takeIf { it.isNotEmpty() },
+            provider = vial.provider?.trim()?.takeIf { it.isNotEmpty() },
+            pharmacy = vial.pharmacy?.trim()?.takeIf { it.isNotEmpty() },
+            lotNumber = vial.lotNumber?.trim()?.takeIf { it.isNotEmpty() },
+            notes = vial.notes?.trim()?.takeIf { it.isNotEmpty() },
+            costCurrency = vial.costCurrency.trim().uppercase().ifEmpty { "USD" }
+        )
+        val savedId = database.withTransaction {
+            if (clean.id == 0L) {
+                glp1Dao.insertVial(clean)
+            } else {
+                glp1Dao.updateVial(clean)
+                clean.id
+            }
+        }
+        onDataChanged()
+        return savedId
+    }
+
+    suspend fun setGlp1VialStatus(vialId: Long, status: Glp1VialStatus) {
+        database.withTransaction {
+            val existing = glp1Dao.getVialById(vialId) ?: return@withTransaction
+            val openedDay = if (status == Glp1VialStatus.OPEN && existing.openedEpochDay == null) {
+                LocalDate.now().toEpochDay()
+            } else {
+                existing.openedEpochDay
+            }
+            glp1Dao.updateVial(existing.copy(status = status, openedEpochDay = openedDay))
+        }
+        onDataChanged()
+    }
+
+    suspend fun deleteGlp1Vial(vialId: Long) {
+        database.withTransaction {
+            glp1Dao.deleteVialById(vialId)
+        }
+        onDataChanged()
+    }
+
+    /**
+     * Saves or updates a GLP-1 shot atomically:
+     * - Reverses prior vial usages on edit before applying new allocations.
+     * - Never clamps remainingMg at 0 and NEVER auto-marks vials EMPTY (overfill-safe).
+     * - Transitions SEALED -> OPEN when drawn from and records openedEpochDay if unset.
+     * - Marks vials EMPTY only when explicitly included in [markEmptyVialIds].
+     * - Optionally syncs a linked Medication's MedLog so alarms & widgets stay in sync.
+     */
+    suspend fun saveGlp1Shot(
+        shot: Glp1Shot,
+        allocations: List<ShotVialAllocationInput>,
+        markEmptyVialIds: Set<Long> = emptySet(),
+        syncLinkedMedication: Boolean = true,
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): Long {
+        var resolvedScheduleIdToCancel: Long? = null
+        var affectedSlot: Triple<Long, TimeBlock, Int>? = null
+        var savedShotId = shot.id
+        val shotDate = Instant.ofEpochMilli(shot.loggedAt).atZone(zoneId).toLocalDate()
+        val shotEpochDay = shotDate.toEpochDay()
+        val dosageSnapshot = "${Glp1DosingCalculator.formatDoseMg(shot.doseMg)} mg"
+
+        database.withTransaction {
+            // Reverse prior vial deductions when editing an existing shot.
+            if (shot.id > 0L) {
+                val previousUsages = glp1Dao.getUsagesForShot(shot.id)
+                for (oldUsage in previousUsages) {
+                    val vial = glp1Dao.getVialById(oldUsage.vialId) ?: continue
+                    glp1Dao.updateVial(vial.copy(remainingMg = vial.remainingMg + oldUsage.amountMg))
+                }
+                glp1Dao.deleteUsagesForShot(shot.id)
+            }
+
+            val cleanShot = shot.copy(
+                customCompoundName = shot.customCompoundName?.trim()?.takeIf { it.isNotEmpty() },
+                notes = shot.notes?.trim()?.takeIf { it.isNotEmpty() }
+            )
+
+            savedShotId = if (cleanShot.id == 0L) {
+                glp1Dao.insertShot(cleanShot)
+            } else {
+                glp1Dao.updateShot(cleanShot)
+                cleanShot.id
+            }
+
+            // Apply vial allocations (allow remainingMg to go negative for overfill tracking).
+            for (allocation in allocations) {
+                if (allocation.amountMg <= 0.0) continue
+                val vial = glp1Dao.getVialById(allocation.vialId) ?: continue
+                val computedUnits = allocation.unitsDrawn ?: Glp1DosingCalculator.u100Units(
+                    doseMg = allocation.amountMg,
+                    concentrationMgPerMl = vial.concentrationMgPerMl
+                )
+                glp1Dao.insertUsage(
+                    Glp1ShotVialUsage(
+                        shotId = savedShotId,
+                        vialId = vial.id,
+                        amountMg = allocation.amountMg,
+                        unitsDrawn = computedUnits
+                    )
+                )
+                val updatedStatus = when {
+                    vial.id in markEmptyVialIds -> Glp1VialStatus.EMPTY
+                    vial.status == Glp1VialStatus.SEALED -> Glp1VialStatus.OPEN
+                    else -> vial.status
+                }
+                val updatedOpenedDay = if (vial.openedEpochDay == null && updatedStatus == Glp1VialStatus.OPEN) {
+                    shotEpochDay
+                } else {
+                    vial.openedEpochDay
+                }
+                glp1Dao.updateVial(
+                    vial.copy(
+                        remainingMg = Glp1DosingCalculator.roundTo2(vial.remainingMg - allocation.amountMg),
+                        status = updatedStatus,
+                        openedEpochDay = updatedOpenedDay
+                    )
+                )
+            }
+
+            // Also honor explicit markEmpty requests even if remaining wasn't decremented.
+            for (emptyId in markEmptyVialIds) {
+                val vial = glp1Dao.getVialById(emptyId) ?: continue
+                if (vial.status != Glp1VialStatus.EMPTY) {
+                    glp1Dao.updateVial(vial.copy(status = Glp1VialStatus.EMPTY))
+                }
+            }
+
+            // Sync with linked Regimen Medication & MedLog.
+            val linkedMedId = cleanShot.linkedMedicationId
+            if (syncLinkedMedication && linkedMedId != null && linkedMedId > 0L) {
+                val med = medicationDao.getById(linkedMedId)
+                if (med != null) {
+                    val existingMedLogId = cleanShot.linkedMedLogId
+                    val existingMedLog = existingMedLogId?.let { logDao.getById(it) }
+                    if (existingMedLog != null) {
+                        logDao.update(
+                            existingMedLog.copy(
+                                loggedAt = cleanShot.loggedAt,
+                                dosageSnapshot = dosageSnapshot,
+                                status = MedLogStatus.TAKEN
+                            )
+                        )
+                    } else {
+                        val (dayStart, dayEnd) = AlarmTimeCalculator.dayRangeMillis(cleanShot.loggedAt, zoneId)
+                        val medSchedules = scheduleDao.getByMedId(med.id)
+                            .filter { DaysOfWeekMask.contains(it.daysOfWeekMask, shotDate.dayOfWeek) }
+                            .sortedBy { it.timeMinutes }
+
+                        var matchedSchedule: MedSchedule? = null
+                        var existingScheduleLog: MedLog? = null
+                        for (schedule in medSchedules) {
+                            val logsForDay = logDao.getLogsForScheduleInRange(schedule.id, dayStart, dayEnd)
+                            val primary = logsForDay.firstOrNull()
+                            if (primary?.status != MedLogStatus.TAKEN) {
+                                matchedSchedule = schedule
+                                existingScheduleLog = primary
+                                break
+                            }
+                        }
+
+                        val newMedLogId = if (matchedSchedule != null) {
+                            val scheduledFor = AlarmTimeCalculator.scheduledForDateMillis(
+                                date = shotDate,
+                                timeMinutes = matchedSchedule.timeMinutes,
+                                zoneId = zoneId
+                            )
+                            val id = if (existingScheduleLog != null) {
+                                logDao.update(
+                                    existingScheduleLog.copy(
+                                        loggedAt = cleanShot.loggedAt,
+                                        status = MedLogStatus.TAKEN,
+                                        dosageSnapshot = dosageSnapshot,
+                                        quantityTaken = 1.0
+                                    )
+                                )
+                                existingScheduleLog.id
+                            } else {
+                                logDao.insert(
+                                    MedLog(
+                                        medId = med.id,
+                                        scheduleId = matchedSchedule.id,
+                                        scheduledFor = scheduledFor,
+                                        loggedAt = cleanShot.loggedAt,
+                                        status = MedLogStatus.TAKEN,
+                                        dosageSnapshot = dosageSnapshot,
+                                        quantityTaken = 1.0
+                                    )
+                                )
+                            }
+                            medicationDao.updateCreatedAtIfEarlier(med.id, scheduledFor)
+                            resolvedScheduleIdToCancel = matchedSchedule.id
+                            affectedSlot = Triple(shotEpochDay, matchedSchedule.timeBlock, matchedSchedule.timeMinutes)
+                            id
+                        } else {
+                            val id = logDao.insert(
+                                MedLog(
+                                    medId = med.id,
+                                    scheduleId = null,
+                                    scheduledFor = cleanShot.loggedAt,
+                                    loggedAt = cleanShot.loggedAt,
+                                    status = MedLogStatus.TAKEN,
+                                    dosageSnapshot = dosageSnapshot,
+                                    quantityTaken = 1.0
+                                )
+                            )
+                            medicationDao.updateCreatedAtIfEarlier(med.id, cleanShot.loggedAt)
+                            id
+                        }
+
+                        val savedShot = glp1Dao.getShotById(savedShotId)
+                        if (savedShot != null) {
+                            glp1Dao.updateShot(savedShot.copy(linkedMedLogId = newMedLogId))
+                        }
+                    }
+                }
+            }
+        }
+
+        if (resolvedScheduleIdToCancel != null) {
+            alarmCoordinator.cancelPendingNagsAndSnooze(resolvedScheduleIdToCancel!!)
+        }
+        affectedSlot?.let { (epochDay, block, minutes) ->
+            alarmCoordinator.syncSlotNotification(database, epochDay, block, minutes)
+        }
+        onDataChanged()
+        return savedShotId
+    }
+
+    suspend fun deleteGlp1Shot(
+        shotId: Long,
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ) {
+        var affectedSlot: Triple<Long, TimeBlock, Int>? = null
+        database.withTransaction {
+            val shot = glp1Dao.getShotById(shotId) ?: return@withTransaction
+            val usages = glp1Dao.getUsagesForShot(shotId)
+            for (usage in usages) {
+                val vial = glp1Dao.getVialById(usage.vialId) ?: continue
+                glp1Dao.updateVial(
+                    vial.copy(remainingMg = Glp1DosingCalculator.roundTo2(vial.remainingMg + usage.amountMg))
+                )
+            }
+            val linkedMedLogId = shot.linkedMedLogId
+            glp1Dao.deleteShotById(shotId)
+            if (linkedMedLogId != null) {
+                val medLog = logDao.getById(linkedMedLogId)
+                if (medLog != null) {
+                    val scheduleId = medLog.scheduleId
+                    if (scheduleId != null) {
+                        val schedule = scheduleDao.getById(scheduleId)
+                        if (schedule != null) {
+                            val epochDay = Instant.ofEpochMilli(medLog.scheduledFor).atZone(zoneId).toLocalDate().toEpochDay()
+                            affectedSlot = Triple(epochDay, schedule.timeBlock, schedule.timeMinutes)
+                        }
+                    }
+                    logDao.deleteById(medLog.id)
+                }
+            }
+        }
+        affectedSlot?.let { (epochDay, block, minutes) ->
+            alarmCoordinator.syncSlotNotification(database, epochDay, block, minutes)
+        }
+        onDataChanged()
+    }
+
+    suspend fun ensureLinkedGlp1ShotForMedLog(
+        medId: Long,
+        medLogId: Long,
+        dosageSnapshot: String,
+        loggedAt: Long,
+        defaultCompound: Glp1Compound = Glp1Compound.TIRZEPATIDE
+    ): Long? {
+        val parsedDose = Regex("""([0-9]+(?:\.[0-9]+)?)""")
+            .find(dosageSnapshot)
+            ?.value
+            ?.toDoubleOrNull()
+            ?.takeIf { it > 0.0 }
+        val savedId = database.withTransaction {
+            val existing = glp1Dao.getShotByLinkedMedLogId(medLogId)
+            if (existing != null) return@withTransaction existing.id
+            val latestShot = glp1Dao.getAllShots().lastOrNull { it.linkedMedicationId == medId }
+            val compound = latestShot?.compound ?: defaultCompound
+            val doseMg = parsedDose ?: latestShot?.doseMg ?: return@withTransaction null
+            glp1Dao.insertShot(
+                Glp1Shot(
+                    compound = compound,
+                    doseMg = doseMg,
+                    loggedAt = loggedAt,
+                    site = null,
+                    pain = null,
+                    notes = null,
+                    linkedMedicationId = medId,
+                    linkedMedLogId = medLogId
+                )
+            )
+        }
+        if (savedId != null) {
+            onDataChanged()
+        }
+        return savedId
+    }
+
+    suspend fun importGlp1Csv(
+        preview: Glp1CsvImportPreview,
+        linkToMedicationId: Long?,
+        createWeeklyMedForActiveCompound: Boolean,
+        activeCompound: Glp1Compound
+    ): Glp1CsvImportResult {
+        var resolvedMedId = linkToMedicationId?.takeIf { it > 0L }
+        var createdMed = false
+        var newScheduleToArm: MedSchedule? = null
+        var usagesInserted = 0
+
+        database.withTransaction {
+            if (resolvedMedId == null && createWeeklyMedForActiveCompound && preview.newShots.isNotEmpty()) {
+                val latestCompoundShot = preview.newShots
+                    .filter { it.compound == activeCompound }
+                    .maxByOrNull { it.loggedAt }
+                    ?: preview.newShots.maxByOrNull { it.loggedAt }
+                if (latestCompoundShot != null) {
+                    val shotDate = Instant.ofEpochMilli(latestCompoundShot.loggedAt)
+                        .atZone(preview.zoneId)
+                        .toLocalDate()
+                    val shotLocalTime = Instant.ofEpochMilli(latestCompoundShot.loggedAt)
+                        .atZone(preview.zoneId)
+                        .toLocalTime()
+                    val timeMinutes = (shotLocalTime.hour * 60 + shotLocalTime.minute).coerceIn(0, 1439)
+                    val block = when {
+                        timeMinutes < 12 * 60 -> TimeBlock.MORNING
+                        timeMinutes < 17 * 60 -> TimeBlock.AFTERNOON
+                        timeMinutes < 21 * 60 -> TimeBlock.EVENING
+                        else -> TimeBlock.BEDTIME
+                    }
+                    val med = Medication(
+                        name = latestCompoundShot.compound.displayName,
+                        currentDosage = Glp1DosingCalculator.formatDoseMg(latestCompoundShot.doseMg),
+                        unit = "mg",
+                        isPrn = false,
+                        pillCount = 4.0,
+                        refillThreshold = 1.0,
+                        isActive = true,
+                        createdAt = System.currentTimeMillis()
+                    )
+                    val medId = medicationDao.insert(med)
+                    val schedule = MedSchedule(
+                        medId = medId,
+                        timeBlock = block,
+                        timeMinutes = timeMinutes,
+                        daysOfWeekMask = DaysOfWeekMask.bitFor(shotDate.dayOfWeek),
+                        nagIntervalMinutes = 15
+                    )
+                    val schedId = scheduleDao.insert(schedule)
+                    newScheduleToArm = schedule.copy(id = schedId)
+                    resolvedMedId = medId
+                    createdMed = true
+                }
+            }
+
+            // Build lookup of existing + newly inserted vials by normalized vialNumber.
+            val vialIdByNumber = mutableMapOf<String, Glp1Vial>()
+            for (existing in glp1Dao.getAllVials()) {
+                vialIdByNumber[existing.vialNumber.trim().lowercase()] = existing
+            }
+            for (parsedVial in preview.newVials) {
+                val vialEntity = Glp1Vial(
+                    vialNumber = parsedVial.vialNumber,
+                    supplyType = parsedVial.supplyType,
+                    compound = parsedVial.compound,
+                    customCompoundName = parsedVial.customCompoundName,
+                    blend = parsedVial.blend,
+                    concentrationMgPerMl = parsedVial.concentrationMgPerMl,
+                    initialMg = parsedVial.initialMg,
+                    // Preserve authoritative remainingMg from CSV directly.
+                    remainingMg = parsedVial.remainingMg,
+                    status = parsedVial.status,
+                    receivedEpochDay = parsedVial.receivedEpochDay,
+                    openedEpochDay = parsedVial.openedEpochDay,
+                    budEpochDay = parsedVial.budEpochDay,
+                    provider = parsedVial.provider,
+                    pharmacy = parsedVial.pharmacy,
+                    lotNumber = parsedVial.lotNumber,
+                    costAmount = parsedVial.costAmount,
+                    costCurrency = parsedVial.costCurrency,
+                    notes = parsedVial.notes
+                )
+                val id = glp1Dao.insertVial(vialEntity)
+                vialIdByNumber[parsedVial.vialNumber.trim().lowercase()] = vialEntity.copy(id = id)
+            }
+
+            // Insert shots & link split vials WITHOUT decrementing imported vial remainingMg.
+            for (parsedShot in preview.newShots.sortedBy { it.loggedAt }) {
+                val shotEntity = Glp1Shot(
+                    compound = parsedShot.compound,
+                    customCompoundName = parsedShot.customCompoundName,
+                    doseMg = parsedShot.doseMg,
+                    loggedAt = parsedShot.loggedAt,
+                    site = parsedShot.site,
+                    pain = parsedShot.pain,
+                    notes = parsedShot.notes,
+                    linkedMedicationId = if (parsedShot.compound == activeCompound) resolvedMedId else null,
+                    linkedMedLogId = null
+                )
+                val shotId = glp1Dao.insertShot(shotEntity)
+                val matchedVials = parsedShot.vialNumbers.mapNotNull { token ->
+                    vialIdByNumber[token.trim().lowercase()]
+                }
+                if (matchedVials.isNotEmpty()) {
+                    val shareMg = Glp1DosingCalculator.roundTo2(parsedShot.doseMg / matchedVials.size.toDouble())
+                    for (vial in matchedVials) {
+                        glp1Dao.insertUsage(
+                            Glp1ShotVialUsage(
+                                shotId = shotId,
+                                vialId = vial.id,
+                                amountMg = shareMg,
+                                unitsDrawn = Glp1DosingCalculator.u100Units(shareMg, vial.concentrationMgPerMl)
+                            )
+                        )
+                        usagesInserted++
+                    }
+                }
+            }
+        }
+
+        newScheduleToArm?.let { alarmCoordinator.scheduleNextPrimaryAlarm(it) }
+        onDataChanged()
+
+        return Glp1CsvImportResult(
+            vialsInserted = preview.newVials.size,
+            shotsInserted = preview.newShots.size,
+            usagesInserted = usagesInserted,
+            linkedMedicationId = resolvedMedId,
+            createdMedication = createdMed
+        )
+    }
+
+    // endregion
 }

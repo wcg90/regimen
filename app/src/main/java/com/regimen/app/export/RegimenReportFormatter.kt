@@ -1,11 +1,19 @@
 package com.regimen.app.export
 
+import com.regimen.app.data.entity.Glp1Shot
+import com.regimen.app.data.entity.Glp1ShotVialUsage
+import com.regimen.app.data.entity.Glp1Vial
 import com.regimen.app.data.entity.Habit
 import com.regimen.app.data.entity.HabitLog
 import com.regimen.app.data.entity.MedLog
 import com.regimen.app.data.entity.MedSchedule
 import com.regimen.app.data.entity.Medication
+import com.regimen.app.data.model.Glp1Compound
 import com.regimen.app.domain.ComplianceReport
+import com.regimen.app.domain.DailyWeightPoint
+import com.regimen.app.domain.Glp1AnalyticsCalculator
+import com.regimen.app.domain.Glp1DosingCalculator
+import com.regimen.app.domain.Glp1Pharmacokinetics
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -37,7 +45,11 @@ object RegimenReportFormatter {
         medLogs: List<MedLog>,
         habits: List<Habit>,
         habitLogs: List<HabitLog>,
-        zoneId: ZoneId = ZoneId.systemDefault()
+        zoneId: ZoneId = ZoneId.systemDefault(),
+        glp1Shots: List<Glp1Shot> = emptyList(),
+        glp1Vials: List<Glp1Vial> = emptyList(),
+        glp1Usages: List<Glp1ShotVialUsage> = emptyList(),
+        weightPoints: List<DailyWeightPoint> = emptyList()
     ): String {
         val medById = medications.associateBy { it.id }
         val scheduleById = schedules.associateBy { it.id }
@@ -156,7 +168,157 @@ object RegimenReportFormatter {
                     ).joinToString(",")
                 )
             }
+
+            if (glp1Shots.isNotEmpty() || glp1Vials.isNotEmpty()) {
+                appendLine()
+                appendGlp1Sections(
+                    builder = this,
+                    glp1Shots = glp1Shots,
+                    glp1Vials = glp1Vials,
+                    glp1Usages = glp1Usages,
+                    weightPoints = weightPoints,
+                    zoneId = zoneId,
+                    targetIntervalDays = 7
+                )
+            }
         }.trimEnd()
+    }
+
+    fun formatGlp1GeminiPayload(
+        activeCompound: Glp1Compound,
+        targetIntervalDays: Int,
+        glp1Shots: List<Glp1Shot>,
+        glp1Vials: List<Glp1Vial>,
+        glp1Usages: List<Glp1ShotVialUsage>,
+        weightPoints: List<DailyWeightPoint> = emptyList(),
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): String {
+        val sortedShots = glp1Shots.sortedBy { it.loggedAt }
+        val earliest = sortedShots.firstOrNull()?.let {
+            Instant.ofEpochMilli(it.loggedAt).atZone(zoneId).toLocalDate().format(isoDateFormatter)
+        } ?: "N/A"
+        val latest = sortedShots.lastOrNull()?.let {
+            Instant.ofEpochMilli(it.loggedAt).atZone(zoneId).toLocalDate().format(isoDateFormatter)
+        } ?: "N/A"
+
+        return buildString {
+            appendLine("Analyze my Regimen GLP-1 tracking history ($earliest to $latest, active compound: ${activeCompound.displayName}, target interval: ${targetIntervalDays}d).")
+            appendLine("Identify dose titration efficiency (rate of weight change per dose if weight is present), dosing consistency, estimated active medication trough/peak stability, vial stockpile runway, and cost efficiency.")
+            appendLine()
+            appendGlp1Sections(
+                builder = this,
+                glp1Shots = sortedShots,
+                glp1Vials = glp1Vials,
+                glp1Usages = glp1Usages,
+                weightPoints = weightPoints,
+                zoneId = zoneId,
+                targetIntervalDays = targetIntervalDays,
+                activeCompound = activeCompound
+            )
+        }.trimEnd()
+    }
+
+    private fun appendGlp1Sections(
+        builder: StringBuilder,
+        glp1Shots: List<Glp1Shot>,
+        glp1Vials: List<Glp1Vial>,
+        glp1Usages: List<Glp1ShotVialUsage>,
+        weightPoints: List<DailyWeightPoint>,
+        zoneId: ZoneId,
+        targetIntervalDays: Int,
+        activeCompound: Glp1Compound? = null
+    ) {
+        val sortedShots = glp1Shots.sortedBy { it.loggedAt }
+        val effectiveCompound = activeCompound ?: sortedShots.lastOrNull()?.compound ?: Glp1Compound.TIRZEPATIDE
+        val currentDoseMg = sortedShots.lastOrNull { it.compound == effectiveCompound }?.doseMg
+        val cycle = Glp1Pharmacokinetics.summarizeCurrentCycle(
+            shots = sortedShots,
+            compound = effectiveCompound,
+            nowMillis = System.currentTimeMillis(),
+            targetIntervalDays = targetIntervalDays
+        )
+        val stockpile = Glp1AnalyticsCalculator.calculateStockpileSummary(
+            vials = glp1Vials,
+            currentDoseMg = currentDoseMg,
+            targetIntervalDays = targetIntervalDays
+        )
+        val phases = Glp1AnalyticsCalculator.calculateTitrationPhases(
+            shots = sortedShots,
+            weightPoints = weightPoints,
+            zoneId = zoneId
+        )
+        val vialById = glp1Vials.associateBy { it.id }
+        val usagesByShot = glp1Usages.groupBy { it.shotId }
+
+        builder.appendLine(
+            "GLP1_OVERVIEW: Compound=${effectiveCompound.displayName}, TotalShots=${sortedShots.size}, CurrentDoseMg=${currentDoseMg?.let { Glp1DosingCalculator.formatDoseMg(it) } ?: "N/A"}, EstLevelMg=${formatNum(cycle.currentLevelMg)}, ActiveStockpileMg=${formatNum(stockpile.activeRemainingMg)}, EstDosesRemaining=${stockpile.estimatedDosesRemaining?.let { formatNum(it) } ?: "N/A"}, AvgCostPerMg=${stockpile.overallCostPerMg?.let { String.format(Locale.US, "%.2f", it) } ?: "N/A"}, TotalSpent=${String.format(Locale.US, "%.2f", stockpile.totalSpentAllTime)}"
+        )
+        builder.appendLine()
+
+        builder.appendLine("GLP1_TITRATION_CSV")
+        builder.appendLine("compound,dose_mg,start_date,end_date,shots,duration_weeks,avg_interval_days,start_wt_lb,end_wt_lb,change_lb,avg_lb_per_week")
+        for (phase in phases) {
+            builder.appendLine(
+                listOf(
+                    csvEscape(phase.compound.displayName),
+                    Glp1DosingCalculator.formatDoseMg(phase.doseMg),
+                    phase.startDate.format(isoDateFormatter),
+                    phase.endDate.format(isoDateFormatter),
+                    phase.shotCount.toString(),
+                    formatNum(phase.durationWeeks),
+                    phase.avgIntervalDays?.let { formatNum(it) }.orEmpty(),
+                    phase.startWeightLb?.let { formatNum(it) }.orEmpty(),
+                    phase.endWeightLb?.let { formatNum(it) }.orEmpty(),
+                    phase.weightChangeLb?.let { formatNum(it) }.orEmpty(),
+                    phase.avgLbPerWeek?.let { String.format(Locale.US, "%.2f", it) }.orEmpty()
+                ).joinToString(",")
+            )
+        }
+        builder.appendLine()
+
+        builder.appendLine("GLP1_VIALS_CSV")
+        builder.appendLine("vial_number,compound,blend,conc_mg_per_ml,initial_mg,remaining_mg,overfill_mg,status,opened,bud,provider,pharmacy,cost")
+        for (vial in glp1Vials) {
+            builder.appendLine(
+                listOf(
+                    csvEscape(vial.vialNumber),
+                    csvEscape(vial.compoundDisplayName),
+                    csvEscape(vial.blend.orEmpty()),
+                    vial.concentrationMgPerMl?.let { formatNum(it) }.orEmpty(),
+                    formatNum(vial.initialMg),
+                    formatNum(vial.remainingMg),
+                    formatNum(vial.overfillDrawnMg),
+                    vial.status.name,
+                    vial.openedEpochDay?.let { LocalDate.ofEpochDay(it).format(isoDateFormatter) }.orEmpty(),
+                    vial.budEpochDay?.let { LocalDate.ofEpochDay(it).format(isoDateFormatter) }.orEmpty(),
+                    csvEscape(vial.provider.orEmpty()),
+                    csvEscape(vial.pharmacy.orEmpty()),
+                    vial.costAmount?.let { String.format(Locale.US, "%.2f", it) }.orEmpty()
+                ).joinToString(",")
+            )
+        }
+        builder.appendLine()
+
+        builder.appendLine("GLP1_SHOTS_CSV")
+        builder.appendLine("date,timestamp,compound,dose_mg,site,pain,vials,notes")
+        for (shot in sortedShots) {
+            val zdt = Instant.ofEpochMilli(shot.loggedAt).atZone(zoneId)
+            val vialsLabel = usagesByShot[shot.id].orEmpty()
+                .mapNotNull { vialById[it.vialId]?.vialNumber }
+                .joinToString("; ")
+            builder.appendLine(
+                listOf(
+                    zdt.toLocalDate().format(isoDateFormatter),
+                    csvEscape(zdt.format(isoTimestampFormatter)),
+                    csvEscape(shot.compoundDisplayName),
+                    Glp1DosingCalculator.formatDoseMg(shot.doseMg),
+                    csvEscape(shot.site?.csvLabel.orEmpty()),
+                    csvEscape(shot.pain?.displayName.orEmpty()),
+                    csvEscape(vialsLabel),
+                    csvEscape(shot.notes.orEmpty())
+                ).joinToString(",")
+            )
+        }
     }
 
     fun formatRawCsv(

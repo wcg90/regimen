@@ -7,11 +7,15 @@ import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.regimen.app.data.dao.Glp1Dao
 import com.regimen.app.data.dao.HabitDao
 import com.regimen.app.data.dao.HabitLogDao
 import com.regimen.app.data.dao.MedLogDao
 import com.regimen.app.data.dao.MedScheduleDao
 import com.regimen.app.data.dao.MedicationDao
+import com.regimen.app.data.entity.Glp1Shot
+import com.regimen.app.data.entity.Glp1ShotVialUsage
+import com.regimen.app.data.entity.Glp1Vial
 import com.regimen.app.data.entity.Habit
 import com.regimen.app.data.entity.HabitLog
 import com.regimen.app.data.entity.MedLog
@@ -24,9 +28,12 @@ import com.regimen.app.data.entity.Medication
         MedSchedule::class,
         MedLog::class,
         Habit::class,
-        HabitLog::class
+        HabitLog::class,
+        Glp1Vial::class,
+        Glp1Shot::class,
+        Glp1ShotVialUsage::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -36,6 +43,7 @@ abstract class RegimenDatabase : RoomDatabase() {
     abstract fun medLogDao(): MedLogDao
     abstract fun habitDao(): HabitDao
     abstract fun habitLogDao(): HabitLogDao
+    abstract fun glp1Dao(): Glp1Dao
 
     companion object {
         val MIGRATION_1_2: Migration = object : Migration(1, 2) {
@@ -130,6 +138,74 @@ abstract class RegimenDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_7_8: Migration = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `glp1_vials` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `vialNumber` TEXT NOT NULL,
+                        `supplyType` TEXT NOT NULL,
+                        `compound` TEXT NOT NULL,
+                        `customCompoundName` TEXT,
+                        `blend` TEXT,
+                        `concentrationMgPerMl` REAL,
+                        `initialMg` REAL NOT NULL,
+                        `remainingMg` REAL NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `receivedEpochDay` INTEGER,
+                        `openedEpochDay` INTEGER,
+                        `budEpochDay` INTEGER,
+                        `provider` TEXT,
+                        `pharmacy` TEXT,
+                        `lotNumber` TEXT,
+                        `costAmount` REAL,
+                        `costCurrency` TEXT NOT NULL,
+                        `notes` TEXT,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `glp1_shots` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `compound` TEXT NOT NULL,
+                        `customCompoundName` TEXT,
+                        `doseMg` REAL NOT NULL,
+                        `loggedAt` INTEGER NOT NULL,
+                        `site` TEXT,
+                        `pain` TEXT,
+                        `notes` TEXT,
+                        `linkedMedicationId` INTEGER,
+                        `linkedMedLogId` INTEGER,
+                        FOREIGN KEY(`linkedMedicationId`) REFERENCES `medications`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL,
+                        FOREIGN KEY(`linkedMedLogId`) REFERENCES `med_logs`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_glp1_shots_loggedAt` ON `glp1_shots` (`loggedAt`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_glp1_shots_compound` ON `glp1_shots` (`compound`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_glp1_shots_linkedMedicationId` ON `glp1_shots` (`linkedMedicationId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_glp1_shots_linkedMedLogId` ON `glp1_shots` (`linkedMedLogId`)")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `glp1_shot_vial_usages` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `shotId` INTEGER NOT NULL,
+                        `vialId` INTEGER NOT NULL,
+                        `amountMg` REAL NOT NULL,
+                        `unitsDrawn` REAL,
+                        FOREIGN KEY(`shotId`) REFERENCES `glp1_shots`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                        FOREIGN KEY(`vialId`) REFERENCES `glp1_vials`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_glp1_shot_vial_usages_shotId` ON `glp1_shot_vial_usages` (`shotId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_glp1_shot_vial_usages_vialId` ON `glp1_shot_vial_usages` (`vialId`)")
+            }
+        }
+
         @Volatile
         private var instance: RegimenDatabase? = null
 
@@ -146,7 +222,8 @@ abstract class RegimenDatabase : RoomDatabase() {
                         MIGRATION_3_4,
                         MIGRATION_4_5,
                         MIGRATION_5_6,
-                        MIGRATION_6_7
+                        MIGRATION_6_7,
+                        MIGRATION_7_8
                     )
                     .build()
                     .also { instance = it }

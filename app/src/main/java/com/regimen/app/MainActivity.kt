@@ -25,6 +25,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.regimen.app.alarms.NotificationHelper
 import com.regimen.app.healthconnect.HealthConnectPermissions
+import com.regimen.app.ui.glp1.Glp1ViewModel
 import com.regimen.app.ui.habits.HabitsViewModel
 import com.regimen.app.ui.meds.MedsViewModel
 import com.regimen.app.ui.navigation.AppLaunchRequest
@@ -49,6 +50,9 @@ class MainActivity : ComponentActivity() {
             val themeSettings by container.themePreferences.settings.collectAsStateWithLifecycle()
             val scope = rememberCoroutineScope()
             val medsViewModel: MedsViewModel = viewModel(factory = MedsViewModel.factory(container))
+            val glp1ViewModel: Glp1ViewModel = viewModel(
+                factory = Glp1ViewModel.factory(applicationContext, container)
+            )
             val habitsViewModel: HabitsViewModel = viewModel(
                 factory = HabitsViewModel.factory(applicationContext, container)
             )
@@ -71,6 +75,7 @@ class MainActivity : ComponentActivity() {
                 contract = ActivityResultContracts.RequestMultiplePermissions()
             ) {
                 habitsViewModel.refreshHealthConnectStatus()
+                glp1ViewModel.refreshHealthConnectWeights()
                 reportsViewModel.refreshPermissions()
                 habitsViewModel.syncNow()
                 scope.launch {
@@ -97,6 +102,7 @@ class MainActivity : ComponentActivity() {
                         habitsViewModel.refreshDateIfNeeded()
                         reportsViewModel.refreshDateIfNeeded()
                         habitsViewModel.refreshHealthConnectStatus()
+                        glp1ViewModel.refreshHealthConnectWeights()
                         reportsViewModel.refreshPermissions()
                         scope.launch {
                             container.healthConnectBackgroundSyncScheduler.syncSchedule()
@@ -116,6 +122,7 @@ class MainActivity : ComponentActivity() {
                 RegimenApp(
                     container = container,
                     medsViewModel = medsViewModel,
+                    glp1ViewModel = glp1ViewModel,
                     habitsViewModel = habitsViewModel,
                     reportsViewModel = reportsViewModel,
                     launchRequest = launchRequestState.value,

@@ -294,6 +294,9 @@ class ReportsViewModel(
         val medLogs = database.medLogDao().getAll()
         val habits = database.habitDao().getAll()
         val habitLogs = database.habitLogDao().getAll()
+        val glp1Vials = database.glp1Dao().getAllVials()
+        val glp1Shots = database.glp1Dao().getAllShots()
+        val glp1Usages = database.glp1Dao().getAllShotVialUsages()
         val report = ComplianceReportCalculator.calculate(
             window = window,
             medications = medications,
@@ -311,7 +314,10 @@ class ReportsViewModel(
             medLogs = medLogs,
             habits = habits,
             habitLogs = habitLogs,
-            zoneId = zone
+            zoneId = zone,
+            glp1Shots = glp1Shots,
+            glp1Vials = glp1Vials,
+            glp1Usages = glp1Usages
         )
     }
 
@@ -374,7 +380,10 @@ class ReportsViewModel(
             busyState.value = false
             statusState.value = result.fold(
                 onSuccess = { summary ->
-                    "Backup exported: ${summary.medicationCount} meds, ${summary.habitCount} habits, ${summary.logCount + summary.habitLogCount} logs."
+                    val glp1Suffix = if (summary.glp1ShotCount > 0 || summary.glp1VialCount > 0) {
+                        ", ${summary.glp1ShotCount} GLP-1 shots, ${summary.glp1VialCount} vials"
+                    } else ""
+                    "Backup exported: ${summary.medicationCount} meds, ${summary.habitCount} habits, ${summary.logCount + summary.habitLogCount} logs$glp1Suffix."
                 },
                 onFailure = { error ->
                     "Export failed: ${error.message ?: "Unknown error"}"
@@ -391,7 +400,10 @@ class ReportsViewModel(
             busyState.value = false
             statusState.value = result.fold(
                 onSuccess = { summary ->
-                    "Backup restored: ${summary.medicationCount} meds, ${summary.habitCount} habits, ${summary.logCount + summary.habitLogCount} logs."
+                    val glp1Suffix = if (summary.glp1ShotCount > 0 || summary.glp1VialCount > 0) {
+                        ", ${summary.glp1ShotCount} GLP-1 shots, ${summary.glp1VialCount} vials"
+                    } else ""
+                    "Backup restored: ${summary.medicationCount} meds, ${summary.habitCount} habits, ${summary.logCount + summary.habitLogCount} logs$glp1Suffix."
                 },
                 onFailure = { error ->
                     "Restore failed: ${error.message ?: "Invalid backup file"}"

@@ -332,4 +332,51 @@ class RegimenReportFormatterTest {
         assertTrue(rawCsv.contains("MEDICATION,2026-12-29,2026-12-29T18:00:00Z,Vitamin D,50000 IU,OFF_SCHEDULE,TAKEN,1,OFF_SCHEDULE"))
         assertTrue(rawCsv.contains("MEDICATION,2026-12-29,2026-12-29T12:00:00Z,Ibuprofen,400 mg,PRN,TAKEN,1,PRN"))
     }
+
+    @Test
+    fun formatGlp1GeminiPayloadIncludesTitrationVialsAndShots() {
+        val vial = com.regimen.app.data.entity.Glp1Vial(
+            id = 9L,
+            vialNumber = "#9",
+            compound = com.regimen.app.data.model.Glp1Compound.TIRZEPATIDE,
+            blend = "Tirzepatide and Vitamin B6",
+            concentrationMgPerMl = 17.0,
+            initialMg = 68.0,
+            remainingMg = 11.9,
+            status = com.regimen.app.data.model.Glp1VialStatus.OPEN,
+            provider = "Pomegranate",
+            pharmacy = "BPI Labs",
+            costAmount = 114.75
+        )
+        val shotDate = LocalDate.of(2026, 12, 29)
+        val shot = com.regimen.app.data.entity.Glp1Shot(
+            id = 1L,
+            compound = com.regimen.app.data.model.Glp1Compound.TIRZEPATIDE,
+            doseMg = 15.0,
+            loggedAt = shotDate.atTime(17, 15).atZone(utc).toInstant().toEpochMilli(),
+            site = com.regimen.app.data.model.InjectionSite.THIGH_RIGHT,
+            pain = com.regimen.app.data.model.InjectionPain.NONE
+        )
+        val usage = com.regimen.app.data.entity.Glp1ShotVialUsage(
+            id = 1L,
+            shotId = 1L,
+            vialId = 9L,
+            amountMg = 15.0,
+            unitsDrawn = 88.24
+        )
+        val payload = RegimenReportFormatter.formatGlp1GeminiPayload(
+            activeCompound = com.regimen.app.data.model.Glp1Compound.TIRZEPATIDE,
+            targetIntervalDays = 7,
+            glp1Shots = listOf(shot),
+            glp1Vials = listOf(vial),
+            glp1Usages = listOf(usage),
+            zoneId = utc
+        )
+        assertTrue(payload.contains("GLP1_OVERVIEW:"))
+        assertTrue(payload.contains("GLP1_TITRATION_CSV"))
+        assertTrue(payload.contains("GLP1_VIALS_CSV"))
+        assertTrue(payload.contains("GLP1_SHOTS_CSV"))
+        assertTrue(payload.contains("#9,Tirzepatide"))
+        assertTrue(payload.contains("Thigh: Right,No pain,#9"))
+    }
 }

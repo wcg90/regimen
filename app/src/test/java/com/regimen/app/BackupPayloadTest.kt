@@ -987,7 +987,7 @@ class BackupPayloadTest {
             )
         )
 
-        assertEquals(7, BackupPayload.CURRENT_SCHEMA_VERSION)
+        assertEquals(8, BackupPayload.CURRENT_SCHEMA_VERSION)
         val json = BackupPayload.toJson(original)
         val parsed = BackupPayload.fromJson(json)
         assertEquals(original, parsed)
@@ -1103,5 +1103,79 @@ class BackupPayloadTest {
         assertEquals(HealthConnectMetric.ACTIVE_HOURS, out.healthConnectMetric)
         assertEquals("STEPS_200", out.healthConnectSubtype)
         assertEquals("com.fitbit.FitbitMobile", out.healthConnectSourcePackage)
+    }
+
+    @Test
+    fun roundTripV8PreservesGlp1VialsShotsAndSplitUsages() {
+        val vial9 = com.regimen.app.data.entity.Glp1Vial(
+            id = 9L,
+            vialNumber = "#9",
+            supplyType = com.regimen.app.data.model.Glp1SupplyType.VIAL,
+            compound = com.regimen.app.data.model.Glp1Compound.TIRZEPATIDE,
+            blend = "Tirzepatide and Vitamin B6",
+            concentrationMgPerMl = 17.0,
+            initialMg = 68.0,
+            remainingMg = -1.2,
+            status = com.regimen.app.data.model.Glp1VialStatus.OPEN,
+            receivedEpochDay = 20_642L,
+            openedEpochDay = 20_793L,
+            budEpochDay = 20_730L,
+            provider = "Pomegranate",
+            pharmacy = "BPI Labs",
+            lotNumber = "I860I001A1",
+            costAmount = 114.75,
+            costCurrency = "USD",
+            notes = "Red cap",
+            createdAt = 1_797_000_000_000L
+        )
+        val shot = com.regimen.app.data.entity.Glp1Shot(
+            id = 1L,
+            compound = com.regimen.app.data.model.Glp1Compound.TIRZEPATIDE,
+            doseMg = 15.0,
+            loggedAt = 1_797_100_000_000L,
+            site = com.regimen.app.data.model.InjectionSite.ABDOMEN_LOWER_LEFT,
+            pain = com.regimen.app.data.model.InjectionPain.MILD,
+            notes = "Easy draw"
+        )
+        val usage = com.regimen.app.data.entity.Glp1ShotVialUsage(
+            id = 1L,
+            shotId = 1L,
+            vialId = 9L,
+            amountMg = 15.0,
+            unitsDrawn = 88.24
+        )
+        val payload = BackupData(
+            schemaVersion = BackupPayload.CURRENT_SCHEMA_VERSION,
+            exportedAt = 1_797_200_000_000L,
+            medications = emptyList(),
+            schedules = emptyList(),
+            logs = emptyList(),
+            glp1Vials = listOf(vial9),
+            glp1Shots = listOf(shot),
+            glp1ShotVialUsages = listOf(usage)
+        )
+        val json = BackupPayload.toJson(payload)
+        val parsed = BackupPayload.fromJson(json)
+        assertEquals(payload, parsed)
+    }
+
+    @Test
+    fun fromJsonSupportsSchemaVersion7BackupsWithEmptyGlp1Lists() {
+        val v7Json = """
+            {
+              "schemaVersion": 7,
+              "exportedAt": 1797200000000,
+              "medications": [],
+              "schedules": [],
+              "logs": [],
+              "habits": [],
+              "habitLogs": []
+            }
+        """.trimIndent()
+        val parsed = BackupPayload.fromJson(v7Json)
+        assertEquals(7, parsed.schemaVersion)
+        assertTrue(parsed.glp1Vials.isEmpty())
+        assertTrue(parsed.glp1Shots.isEmpty())
+        assertTrue(parsed.glp1ShotVialUsages.isEmpty())
     }
 }

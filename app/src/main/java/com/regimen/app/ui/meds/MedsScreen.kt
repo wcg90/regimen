@@ -88,6 +88,8 @@ import kotlinx.coroutines.launch
 fun MedsScreen(
     viewModel: MedsViewModel,
     reminderSettings: ReminderSettings = ReminderSettings(),
+    glp1LinkedMedicationId: Long? = null,
+    onLogLinkedGlp1Dose: ((ScheduledDoseItem) -> Unit)? = null,
     hasNotificationPermission: Boolean,
     onRequestNotificationPermission: () -> Unit,
     onRequestExactAlarmPermission: () -> Unit,
@@ -295,8 +297,16 @@ fun MedsScreen(
                         ScheduledDoseCard(
                             dose = dose,
                             onToggle = {
-                                blockExpandOverrides.remove(group.timeBlock to true)
-                                viewModel.toggleDose(dose)
+                                if (!dose.isTaken &&
+                                    glp1LinkedMedicationId != null &&
+                                    dose.medication.id == glp1LinkedMedicationId &&
+                                    onLogLinkedGlp1Dose != null
+                                ) {
+                                    onLogLinkedGlp1Dose(dose)
+                                } else {
+                                    blockExpandOverrides.remove(group.timeBlock to true)
+                                    viewModel.toggleDose(dose)
+                                }
                             },
                             onSkip = {
                                 val wasTaken = dose.isTaken

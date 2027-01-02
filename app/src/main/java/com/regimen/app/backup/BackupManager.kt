@@ -24,6 +24,9 @@ class BackupManager(
                 val logs = database.medLogDao().getAll()
                 val habits = database.habitDao().getAll()
                 val habitLogs = database.habitLogDao().getAll()
+                val glp1Vials = database.glp1Dao().getAllVials()
+                val glp1Shots = database.glp1Dao().getAllShots()
+                val glp1Usages = database.glp1Dao().getAllShotVialUsages()
 
                 val payload = BackupData(
                     schemaVersion = BackupPayload.CURRENT_SCHEMA_VERSION,
@@ -32,7 +35,10 @@ class BackupManager(
                     schedules = schedules,
                     logs = logs,
                     habits = habits,
-                    habitLogs = habitLogs
+                    habitLogs = habitLogs,
+                    glp1Vials = glp1Vials,
+                    glp1Shots = glp1Shots,
+                    glp1ShotVialUsages = glp1Usages
                 )
                 val json = BackupPayload.toJson(payload)
 
@@ -49,7 +55,9 @@ class BackupManager(
                     scheduleCount = schedules.size,
                     logCount = logs.size,
                     habitCount = habits.size,
-                    habitLogCount = habitLogs.size
+                    habitLogCount = habitLogs.size,
+                    glp1VialCount = glp1Vials.size,
+                    glp1ShotCount = glp1Shots.size
                 )
             }
         }
@@ -69,6 +77,9 @@ class BackupManager(
                 existingHabits.forEach { alarmScheduler.cancelHabitReminder(it.id) }
 
                 database.withTransaction {
+                    database.glp1Dao().deleteAllUsages()
+                    database.glp1Dao().deleteAllShots()
+                    database.glp1Dao().deleteAllVials()
                     database.medLogDao().deleteAll()
                     database.medScheduleDao().deleteAll()
                     database.medicationDao().deleteAll()
@@ -90,6 +101,15 @@ class BackupManager(
                     if (data.habitLogs.isNotEmpty()) {
                         database.habitLogDao().insertAll(data.habitLogs)
                     }
+                    if (data.glp1Vials.isNotEmpty()) {
+                        database.glp1Dao().insertAllVials(data.glp1Vials)
+                    }
+                    if (data.glp1Shots.isNotEmpty()) {
+                        database.glp1Dao().insertAllShots(data.glp1Shots)
+                    }
+                    if (data.glp1ShotVialUsages.isNotEmpty()) {
+                        database.glp1Dao().insertAllUsages(data.glp1ShotVialUsages)
+                    }
                 }
 
                 alarmScheduler.onMedicationSupplyChanged(database, emptySet())
@@ -101,7 +121,9 @@ class BackupManager(
                     scheduleCount = data.schedules.size,
                     logCount = data.logs.size,
                     habitCount = data.habits.size,
-                    habitLogCount = data.habitLogs.size
+                    habitLogCount = data.habitLogs.size,
+                    glp1VialCount = data.glp1Vials.size,
+                    glp1ShotCount = data.glp1Shots.size
                 )
             }
         }

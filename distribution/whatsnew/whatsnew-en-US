@@ -1,1 +1,3 @@
-- Updates Jetpack Compose and WorkManager dependencies and adds automated Glance widget tests.
+- Adds opt-in GLP-1 tracking (enable in Settings) with a dedicated tab for shots, site rotation, and estimated active medication level curves.
+- Adds overfill-safe vial stockpile tracking with U-100 syringe unit math and split-vial draw support.
+- Adds live Health Connect weight overlay, titration and cost analytics, Gemini report export, backup v8, and in-app CSV import.

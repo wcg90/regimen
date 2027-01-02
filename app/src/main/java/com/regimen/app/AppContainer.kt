@@ -6,6 +6,7 @@ import com.regimen.app.alarms.ReminderPreferences
 import com.regimen.app.backup.AutoBackupPreferences
 import com.regimen.app.backup.BackupManager
 import com.regimen.app.backup.DailyAutoBackupScheduler
+import com.regimen.app.data.Glp1Preferences
 import com.regimen.app.data.RegimenDatabase
 import com.regimen.app.data.RegimenRepository
 import com.regimen.app.healthconnect.HealthConnectBackgroundSyncScheduler
@@ -18,6 +19,10 @@ class AppContainer(context: Context) {
 
     val database: RegimenDatabase by lazy {
         RegimenDatabase.getInstance(appContext)
+    }
+
+    val glp1Preferences: Glp1Preferences by lazy {
+        Glp1Preferences(appContext)
     }
 
     val reminderPreferences: ReminderPreferences by lazy {

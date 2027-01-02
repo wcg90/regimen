@@ -4,9 +4,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Assessment
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Medication
+import androidx.compose.material.icons.outlined.Vaccines
 import androidx.compose.material.icons.rounded.Assessment
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Medication
+import androidx.compose.material.icons.rounded.Vaccines
 import androidx.compose.ui.graphics.vector.ImageVector
 
 enum class RegimenDestination(
@@ -20,6 +22,12 @@ enum class RegimenDestination(
         label = "Meds",
         selectedIcon = Icons.Rounded.Medication,
         unselectedIcon = Icons.Outlined.Medication
+    ),
+    GLP1(
+        route = "glp1",
+        label = "GLP-1",
+        selectedIcon = Icons.Rounded.Vaccines,
+        unselectedIcon = Icons.Outlined.Vaccines
     ),
     HABITS(
         route = "habits",

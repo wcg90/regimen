@@ -42,6 +42,7 @@ import com.regimen.app.data.model.HabitType
 import com.regimen.app.data.model.HealthConnectMetric
 import com.regimen.app.data.model.NutritionSubtype
 import com.regimen.app.data.model.WorkoutSubtype
+import com.regimen.app.domain.DailyWeightPoint
 import com.regimen.app.widget.RegimenWidgetUpdater
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -82,6 +83,14 @@ data class HealthConnectBackfillResult(
     val daysProcessed: Int,
     val message: String,
     val summary: SyncResult = SyncResult()
+)
+
+data class HealthConnectWeightResult(
+    val supported: Boolean,
+    val hasWeightPermission: Boolean,
+    val hasHistoryPermission: Boolean,
+    val historyLimited: Boolean,
+    val points: List<DailyWeightPoint>
 )
 
 class HealthConnectHabitSyncManager(
@@ -483,6 +492,82 @@ class HealthConnectHabitSyncManager(
             daysProcessed = effectiveDays,
             message = message,
             summary = mergedSummary
+        )
+    }
+
+    suspend fun readDailyWeightsLb(
+        startDate: LocalDate,
+        endDate: LocalDate = LocalDate.now(),
+        sourcePackage: String? = null
+    ): HealthConnectWeightResult {
+        if (!HealthConnectPermissions.isSupported(appContext)) {
+            return HealthConnectWeightResult(
+                supported = false,
+                hasWeightPermission = false,
+                hasHistoryPermission = false,
+                historyLimited = false,
+                points = emptyList()
+            )
+        }
+        val hasWeight = HealthConnectPermissions.hasPermission(appContext, HealthConnectPermissions.READ_WEIGHT)
+        val hasHistory = HealthConnectPermissions.hasHistoryReadPermission(appContext)
+        if (!hasWeight) {
+            return HealthConnectWeightResult(
+                supported = true,
+                hasWeightPermission = false,
+                hasHistoryPermission = hasHistory,
+                historyLimited = false,
+                points = emptyList()
+            )
+        }
+
+        val zone = ZoneId.systemDefault()
+        val today = LocalDate.now(zone)
+        val thirtyDaysAgo = today.minusDays(29)
+        val historyLimited = !hasHistory && startDate.isBefore(thirtyDaysAgo)
+        val effectiveStart = if (historyLimited) thirtyDaysAgo else startDate
+        if (effectiveStart.isAfter(endDate)) {
+            return HealthConnectWeightResult(
+                supported = true,
+                hasWeightPermission = true,
+                hasHistoryPermission = hasHistory,
+                historyLimited = historyLimited,
+                points = emptyList()
+            )
+        }
+
+        val normalizedSource = HealthConnectEvaluator.normalizeSourcePackage(sourcePackage)
+        val samplesByDay = mutableMapOf<Long, List<WeightRecordSample>>()
+        var chunkStart = effectiveStart
+        while (!chunkStart.isAfter(endDate)) {
+            val chunkEnd = minOf(chunkStart.plusDays(89), endDate)
+            val startInstant = chunkStart.atStartOfDay(zone).toInstant()
+            val endInstant = chunkEnd.plusDays(1).atStartOfDay(zone).toInstant()
+            val chunkSamples = runCatching {
+                readWeightSamplesByDate(startInstant, endInstant, zone, normalizedSource)
+            }.getOrElse { t ->
+                if (t is CancellationException) throw t
+                emptyMap()
+            }
+            samplesByDay.putAll(chunkSamples)
+            chunkStart = chunkEnd.plusDays(1)
+        }
+
+        val points = samplesByDay.entries
+            .mapNotNull { (epochDay, samples) ->
+                val latest = samples.maxByOrNull { it.timeMillis } ?: return@mapNotNull null
+                val lb = latest.grams / GRAMS_PER_POUND
+                if (lb <= 0.0 || !lb.isFinite()) return@mapNotNull null
+                DailyWeightPoint(dateEpochDay = epochDay, weightLb = lb)
+            }
+            .sortedBy { it.dateEpochDay }
+
+        return HealthConnectWeightResult(
+            supported = true,
+            hasWeightPermission = true,
+            hasHistoryPermission = hasHistory,
+            historyLimited = historyLimited,
+            points = points
         )
     }
 
@@ -1611,6 +1696,7 @@ class HealthConnectHabitSyncManager(
         private const val MILLIS_PER_MINUTE = 60_000.0
         private const val MILLIS_PER_HOUR = 3_600_000.0
         private const val MG_DL_PER_MMOL_L = 18.0182
+        private const val GRAMS_PER_POUND = 453.59237
 
         fun mapExerciseSessionType(exerciseType: Int): Set<WorkoutSubtype> {
             return when (exerciseType) {

@@ -1,15 +1,23 @@
 package com.regimen.app.backup
 
+import com.regimen.app.data.entity.Glp1Shot
+import com.regimen.app.data.entity.Glp1ShotVialUsage
+import com.regimen.app.data.entity.Glp1Vial
 import com.regimen.app.data.entity.Habit
 import com.regimen.app.data.entity.HabitLog
 import com.regimen.app.data.entity.MedLog
 import com.regimen.app.data.entity.MedSchedule
 import com.regimen.app.data.entity.Medication
+import com.regimen.app.data.model.Glp1Compound
+import com.regimen.app.data.model.Glp1SupplyType
+import com.regimen.app.data.model.Glp1VialStatus
 import com.regimen.app.data.model.HabitComparisonMode
 import com.regimen.app.data.model.HabitFrequencyType
 import com.regimen.app.data.model.HabitLogSource
 import com.regimen.app.data.model.HabitType
 import com.regimen.app.data.model.HealthConnectMetric
+import com.regimen.app.data.model.InjectionPain
+import com.regimen.app.data.model.InjectionSite
 import com.regimen.app.data.model.MedLogStatus
 import com.regimen.app.data.model.TimeBlock
 import org.json.JSONArray
@@ -22,7 +30,10 @@ data class BackupData(
     val schedules: List<MedSchedule>,
     val logs: List<MedLog>,
     val habits: List<Habit> = emptyList(),
-    val habitLogs: List<HabitLog> = emptyList()
+    val habitLogs: List<HabitLog> = emptyList(),
+    val glp1Vials: List<Glp1Vial> = emptyList(),
+    val glp1Shots: List<Glp1Shot> = emptyList(),
+    val glp1ShotVialUsages: List<Glp1ShotVialUsage> = emptyList()
 )
 
 data class BackupSummary(
@@ -30,11 +41,13 @@ data class BackupSummary(
     val scheduleCount: Int,
     val logCount: Int,
     val habitCount: Int = 0,
-    val habitLogCount: Int = 0
+    val habitLogCount: Int = 0,
+    val glp1VialCount: Int = 0,
+    val glp1ShotCount: Int = 0
 )
 
 object BackupPayload {
-    const val CURRENT_SCHEMA_VERSION = 7
+    const val CURRENT_SCHEMA_VERSION = 8
 
     fun toJson(data: BackupData): String {
         val root = JSONObject().apply {
@@ -155,8 +168,82 @@ object BackupPayload {
                 )
             }
             put("habitLogs", habitLogsArray)
+
+            val glp1VialsArray = JSONArray()
+            for (vial in data.glp1Vials) {
+                glp1VialsArray.put(
+                    JSONObject().apply {
+                        put("id", vial.id)
+                        put("vialNumber", vial.vialNumber)
+                        put("supplyType", vial.supplyType.name)
+                        put("compound", vial.compound.name)
+                        putNullableString("customCompoundName", vial.customCompoundName)
+                        putNullableString("blend", vial.blend)
+                        putNullableDouble("concentrationMgPerMl", vial.concentrationMgPerMl)
+                        put("initialMg", vial.initialMg)
+                        put("remainingMg", vial.remainingMg)
+                        put("status", vial.status.name)
+                        putNullableLong("receivedEpochDay", vial.receivedEpochDay)
+                        putNullableLong("openedEpochDay", vial.openedEpochDay)
+                        putNullableLong("budEpochDay", vial.budEpochDay)
+                        putNullableString("provider", vial.provider)
+                        putNullableString("pharmacy", vial.pharmacy)
+                        putNullableString("lotNumber", vial.lotNumber)
+                        putNullableDouble("costAmount", vial.costAmount)
+                        put("costCurrency", vial.costCurrency)
+                        putNullableString("notes", vial.notes)
+                        put("createdAt", vial.createdAt)
+                    }
+                )
+            }
+            put("glp1Vials", glp1VialsArray)
+
+            val glp1ShotsArray = JSONArray()
+            for (shot in data.glp1Shots) {
+                glp1ShotsArray.put(
+                    JSONObject().apply {
+                        put("id", shot.id)
+                        put("compound", shot.compound.name)
+                        putNullableString("customCompoundName", shot.customCompoundName)
+                        put("doseMg", shot.doseMg)
+                        put("loggedAt", shot.loggedAt)
+                        putNullableString("site", shot.site?.name)
+                        putNullableString("pain", shot.pain?.name)
+                        putNullableString("notes", shot.notes)
+                        putNullableLong("linkedMedicationId", shot.linkedMedicationId)
+                        putNullableLong("linkedMedLogId", shot.linkedMedLogId)
+                    }
+                )
+            }
+            put("glp1Shots", glp1ShotsArray)
+
+            val glp1UsagesArray = JSONArray()
+            for (usage in data.glp1ShotVialUsages) {
+                glp1UsagesArray.put(
+                    JSONObject().apply {
+                        put("id", usage.id)
+                        put("shotId", usage.shotId)
+                        put("vialId", usage.vialId)
+                        put("amountMg", usage.amountMg)
+                        putNullableDouble("unitsDrawn", usage.unitsDrawn)
+                    }
+                )
+            }
+            put("glp1ShotVialUsages", glp1UsagesArray)
         }
         return root.toString(2)
+    }
+
+    private fun JSONObject.putNullableString(key: String, value: String?) {
+        if (value != null) put(key, value) else put(key, JSONObject.NULL)
+    }
+
+    private fun JSONObject.putNullableDouble(key: String, value: Double?) {
+        if (value != null) put(key, value) else put(key, JSONObject.NULL)
+    }
+
+    private fun JSONObject.putNullableLong(key: String, value: Long?) {
+        if (value != null) put(key, value) else put(key, JSONObject.NULL)
     }
 
     fun fromJson(jsonString: String): BackupData {
@@ -434,6 +521,97 @@ object BackupPayload {
             }
         }
 
+        val glp1Vials = mutableListOf<Glp1Vial>()
+        val glp1VialIds = HashSet<Long>()
+        val glp1Shots = mutableListOf<Glp1Shot>()
+        val glp1ShotIds = HashSet<Long>()
+        val glp1Usages = mutableListOf<Glp1ShotVialUsage>()
+        val glp1UsageIds = HashSet<Long>()
+
+        if (schemaVersion >= 8) {
+            val vialsArray = root.optJSONArray("glp1Vials") ?: JSONArray()
+            for (i in 0 until vialsArray.length()) {
+                val obj = vialsArray.getJSONObject(i)
+                val id = obj.getLong("id")
+                require(id > 0L) { "Glp1Vial at index $i has invalid id: $id" }
+                require(glp1VialIds.add(id)) { "Duplicate glp1Vial id: $id" }
+                val vialNumber = obj.getString("vialNumber").trim()
+                require(vialNumber.isNotEmpty()) { "Glp1Vial $id has empty vialNumber" }
+
+                glp1Vials.add(
+                    Glp1Vial(
+                        id = id,
+                        vialNumber = vialNumber,
+                        supplyType = Glp1SupplyType.fromRaw(obj.optString("supplyType", "VIAL")),
+                        compound = Glp1Compound.fromRaw(obj.optString("compound", "TIRZEPATIDE")),
+                        customCompoundName = obj.optNullableString("customCompoundName"),
+                        blend = obj.optNullableString("blend"),
+                        concentrationMgPerMl = obj.optNullableDouble("concentrationMgPerMl"),
+                        initialMg = obj.getDouble("initialMg"),
+                        remainingMg = obj.getDouble("remainingMg"),
+                        status = Glp1VialStatus.fromRaw(obj.optString("status", "SEALED")),
+                        receivedEpochDay = obj.optNullableLong("receivedEpochDay"),
+                        openedEpochDay = obj.optNullableLong("openedEpochDay"),
+                        budEpochDay = obj.optNullableLong("budEpochDay"),
+                        provider = obj.optNullableString("provider"),
+                        pharmacy = obj.optNullableString("pharmacy"),
+                        lotNumber = obj.optNullableString("lotNumber"),
+                        costAmount = obj.optNullableDouble("costAmount"),
+                        costCurrency = obj.optString("costCurrency", "USD").ifBlank { "USD" },
+                        notes = obj.optNullableString("notes"),
+                        createdAt = obj.optLong("createdAt", exportedAt)
+                    )
+                )
+            }
+
+            val shotsArray = root.optJSONArray("glp1Shots") ?: JSONArray()
+            for (i in 0 until shotsArray.length()) {
+                val obj = shotsArray.getJSONObject(i)
+                val id = obj.getLong("id")
+                require(id > 0L) { "Glp1Shot at index $i has invalid id: $id" }
+                require(glp1ShotIds.add(id)) { "Duplicate glp1Shot id: $id" }
+
+                val linkedMedId = obj.optNullableLong("linkedMedicationId")?.takeIf { it in medIds }
+                val linkedLogId = obj.optNullableLong("linkedMedLogId")?.takeIf { it in logIds }
+
+                glp1Shots.add(
+                    Glp1Shot(
+                        id = id,
+                        compound = Glp1Compound.fromRaw(obj.optString("compound", "TIRZEPATIDE")),
+                        customCompoundName = obj.optNullableString("customCompoundName"),
+                        doseMg = obj.getDouble("doseMg"),
+                        loggedAt = obj.getLong("loggedAt"),
+                        site = obj.optNullableString("site")?.let { InjectionSite.fromRaw(it) },
+                        pain = obj.optNullableString("pain")?.let { InjectionPain.fromRaw(it) },
+                        notes = obj.optNullableString("notes"),
+                        linkedMedicationId = linkedMedId,
+                        linkedMedLogId = linkedLogId
+                    )
+                )
+            }
+
+            val usagesArray = root.optJSONArray("glp1ShotVialUsages") ?: JSONArray()
+            for (i in 0 until usagesArray.length()) {
+                val obj = usagesArray.getJSONObject(i)
+                val id = obj.getLong("id")
+                require(id > 0L) { "Glp1ShotVialUsage at index $i has invalid id: $id" }
+                require(glp1UsageIds.add(id)) { "Duplicate glp1ShotVialUsage id: $id" }
+                val shotId = obj.getLong("shotId")
+                val vialId = obj.getLong("vialId")
+                require(shotId in glp1ShotIds) { "Glp1ShotVialUsage $id references missing shot $shotId" }
+                require(vialId in glp1VialIds) { "Glp1ShotVialUsage $id references missing vial $vialId" }
+                glp1Usages.add(
+                    Glp1ShotVialUsage(
+                        id = id,
+                        shotId = shotId,
+                        vialId = vialId,
+                        amountMg = obj.getDouble("amountMg"),
+                        unitsDrawn = obj.optNullableDouble("unitsDrawn")
+                    )
+                )
+            }
+        }
+
         return BackupData(
             schemaVersion = schemaVersion,
             exportedAt = exportedAt,
@@ -441,7 +619,25 @@ object BackupPayload {
             schedules = schedules,
             logs = logs,
             habits = habits,
-            habitLogs = habitLogs
+            habitLogs = habitLogs,
+            glp1Vials = glp1Vials,
+            glp1Shots = glp1Shots,
+            glp1ShotVialUsages = glp1Usages
         )
+    }
+
+    private fun JSONObject.optNullableString(key: String): String? {
+        if (!has(key) || isNull(key)) return null
+        return getString(key).trim().ifEmpty { null }
+    }
+
+    private fun JSONObject.optNullableDouble(key: String): Double? {
+        if (!has(key) || isNull(key)) return null
+        return getDouble(key)
+    }
+
+    private fun JSONObject.optNullableLong(key: String): Long? {
+        if (!has(key) || isNull(key)) return null
+        return getLong(key)
     }
 }

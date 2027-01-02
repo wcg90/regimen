@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Vaccines
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -69,6 +70,8 @@ import com.regimen.app.backup.BackupManager
 import com.regimen.app.data.model.TimeBlock
 import com.regimen.app.healthconnect.HabitSyncIssueKind
 import com.regimen.app.healthconnect.HealthConnectPermissions
+import com.regimen.app.ui.glp1.Glp1CsvImportPreviewDialog
+import com.regimen.app.ui.glp1.Glp1ViewModel
 import com.regimen.app.ui.meds.MedFormatters
 import com.regimen.app.ui.reports.ReportsViewModel
 import com.regimen.app.ui.theme.ThemeMode
@@ -82,6 +85,7 @@ import java.util.Locale
 @Composable
 fun SettingsScreen(
     viewModel: ReportsViewModel,
+    glp1ViewModel: Glp1ViewModel? = null,
     hasNotificationPermission: Boolean,
     onRequestNotificationPermission: () -> Unit,
     onRequestExactAlarmPermission: () -> Unit,
@@ -91,6 +95,7 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val glp1State = glp1ViewModel?.uiState?.collectAsStateWithLifecycle()?.value
     var pendingRestoreUri by remember { mutableStateOf<Uri?>(null) }
     var showAutoBackupTimePicker by remember { mutableStateOf(false) }
     var editingDefaultBlock by remember { mutableStateOf<TimeBlock?>(null) }
@@ -139,6 +144,14 @@ fun SettingsScreen(
     ) { uri ->
         if (uri != null) {
             viewModel.selectAutoBackupFile(context, uri)
+        }
+    }
+
+    val importGlp1CsvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            glp1ViewModel?.parseCsvFromUri(context, uri)
         }
     }
 
@@ -556,6 +569,62 @@ fun SettingsScreen(
                 }
             }
 
+            if (glp1ViewModel != null && glp1State != null) {
+                item(key = "glp1_tracking") {
+                    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "GLP-1 Tracking",
+                                        style = MaterialTheme.typography.titleMedium
+                                    )
+                                    Text(
+                                        text = "Show the dedicated GLP-1 tab for shots, vial stockpiles, PK curves, and titration analytics.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = glp1State.settings.glp1TabEnabled,
+                                    onCheckedChange = glp1ViewModel::setGlp1TabEnabled
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    importGlp1CsvLauncher.launch(
+                                        arrayOf("text/csv", "text/comma-separated-values", "text/plain", "*/*")
+                                    )
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Vaccines,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("Import GLP-1 CSV")
+                            }
+                            glp1State.statusMessage?.let { msg ->
+                                Text(
+                                    text = msg,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             item(key = "appearance") {
                 OutlinedCard(modifier = Modifier.fillMaxWidth()) {
                     Column(
@@ -697,7 +766,7 @@ fun SettingsScreen(
             title = { Text("Restore Backup?") },
             text = {
                 Text(
-                    "Restoring will replace all current medications, schedules, habits, and logs in Regimen with the data in this backup file."
+                    "Restoring will replace all current medications, schedules, habits, GLP-1 records, and logs in Regimen with the data in this backup file."
                 )
             },
             confirmButton = {
@@ -714,6 +783,18 @@ fun SettingsScreen(
                 TextButton(onClick = { pendingRestoreUri = null }) {
                     Text("Cancel")
                 }
+            }
+        )
+    }
+
+    if (glp1ViewModel != null && glp1State?.csvImportPreview != null) {
+        Glp1CsvImportPreviewDialog(
+            preview = glp1State.csvImportPreview,
+            medications = glp1State.medications,
+            currentLinkedMedId = glp1State.settings.linkedMedicationId,
+            onDismiss = glp1ViewModel::dismissCsvPreview,
+            onConfirmImport = { medId, createMed ->
+                glp1ViewModel.confirmCsvImport(medId, createMed)
             }
         )
     }

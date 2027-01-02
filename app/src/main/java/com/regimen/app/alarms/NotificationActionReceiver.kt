@@ -230,6 +230,8 @@ class NotificationActionReceiver : BroadcastReceiver() {
                     }
 
                     AlarmConstants.ACTION_NOTIFICATION_TAKEN -> {
+                        val glp1Settings = container.glp1Preferences.getSettings()
+                        val linkedMedId = glp1Settings.linkedMedicationId
                         if (slotBlock != null && slotMinutes >= 0) {
                             val dateEpochDay = date.toEpochDay()
                             val targets = resolveSlotTargets(
@@ -244,6 +246,28 @@ class NotificationActionReceiver : BroadcastReceiver() {
 
                             if (targets.isNotEmpty()) {
                                 container.repository.takeAllForTimeBlock(targets, nowMillis)
+                                if (linkedMedId != null) {
+                                    val (dayStart, dayEnd) = AlarmTimeCalculator.dayRangeMillis(scheduledFor, zone)
+                                    for ((targetScheduleId, _) in targets) {
+                                        val sched = db.medScheduleDao().getById(targetScheduleId) ?: continue
+                                        if (sched.medId == linkedMedId) {
+                                            val medLog = db.medLogDao().getLogForScheduleInRange(
+                                                scheduleId = targetScheduleId,
+                                                startMillis = dayStart,
+                                                endMillis = dayEnd
+                                            )
+                                            if (medLog != null) {
+                                                container.repository.ensureLinkedGlp1ShotForMedLog(
+                                                    medId = linkedMedId,
+                                                    medLogId = medLog.id,
+                                                    dosageSnapshot = medLog.dosageSnapshot,
+                                                    loggedAt = medLog.loggedAt,
+                                                    defaultCompound = glp1Settings.activeCompound
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                             container.alarmScheduler.cancelSlotNagsAndSnooze(
                                 dateEpochDay = dateEpochDay,
@@ -263,6 +287,26 @@ class NotificationActionReceiver : BroadcastReceiver() {
                                 nowMillis = nowMillis
                             )
                             if (changed) {
+                                if (linkedMedId != null) {
+                                    val sched = db.medScheduleDao().getById(scheduleId)
+                                    if (sched?.medId == linkedMedId) {
+                                        val (dayStart, dayEnd) = AlarmTimeCalculator.dayRangeMillis(scheduledFor, zone)
+                                        val medLog = db.medLogDao().getLogForScheduleInRange(
+                                            scheduleId = scheduleId,
+                                            startMillis = dayStart,
+                                            endMillis = dayEnd
+                                        )
+                                        if (medLog != null) {
+                                            container.repository.ensureLinkedGlp1ShotForMedLog(
+                                                medId = linkedMedId,
+                                                medLogId = medLog.id,
+                                                dosageSnapshot = medLog.dosageSnapshot,
+                                                loggedAt = medLog.loggedAt,
+                                                defaultCompound = glp1Settings.activeCompound
+                                            )
+                                        }
+                                    }
+                                }
                                 RegimenWidgetUpdater.refreshAll(context)
                             }
                         }
