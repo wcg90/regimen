@@ -46,7 +46,7 @@ fun GlanceModifier.regimenWidgetSurface(): GlanceModifier {
     return this
         .fillMaxSize()
         .appWidgetBackground()
-        .background(GlanceTheme.colors.primaryContainer)
+        .background(GlanceTheme.colors.widgetBackground)
         .then(radiusModifier)
 }
 
@@ -130,7 +130,7 @@ fun WidgetEmptyState(
         Text(
             text = title,
             style = TextStyle(
-                color = GlanceTheme.colors.onPrimaryContainer,
+                color = GlanceTheme.colors.onSurface,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Bold
             )

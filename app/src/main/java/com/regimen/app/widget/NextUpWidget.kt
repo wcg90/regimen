@@ -189,7 +189,7 @@ class NextUpWidget : GlanceAppWidget() {
             )
         } else {
             modifier
-                .background(GlanceTheme.colors.widgetBackground)
+                .background(GlanceTheme.colors.surfaceVariant)
                 .cornerRadius(16.dp)
                 .padding(horizontal = 12.dp, vertical = 8.dp)
         }
@@ -216,11 +216,7 @@ class NextUpWidget : GlanceAppWidget() {
                     text = title,
                     maxLines = 1,
                     style = TextStyle(
-                        color = if (isSingleCard) {
-                            GlanceTheme.colors.onPrimaryContainer
-                        } else {
-                            GlanceTheme.colors.onSurface
-                        },
+                        color = GlanceTheme.colors.onSurface,
                         fontSize = when {
                             isSingleCard && isCompactWidth -> 13.sp
                             isSingleCard -> 15.sp
@@ -232,35 +228,29 @@ class NextUpWidget : GlanceAppWidget() {
                 if (isSingleCard) {
                     Spacer(GlanceModifier.height(2.dp))
                 }
-                val subtitle = buildString {
-                    val base = when (item) {
-                        is NextUpItem.MedGroup -> {
-                            val timeText = MedFormatters.formatMinutesOfDay(item.dueMinutes)
-                            if (item.isOverdue) "Overdue • $timeText" else "Due $timeText"
-                        }
-                        is NextUpItem.HabitTask -> {
-                            val timePrefix = item.dueMinutes?.let { minutes ->
-                                val t = MedFormatters.formatMinutesOfDay(minutes)
-                                if (item.isOverdue) "Overdue • $t" else "Due $t"
-                            }
-                            val progressSuffix = if (item.type == HabitType.NUMERIC) {
-                                val unitPart = item.unit?.let { " $it" }.orEmpty()
-                                "${MedFormatters.formatQuantity(item.currentValue)}/${MedFormatters.formatQuantity(item.targetValue)}$unitPart"
-                            } else {
-                                null
-                            }
-                            listOfNotNull(timePrefix, progressSuffix).joinToString(" • ")
-                                .ifEmpty { "Habit" }
-                        }
+                val baseSubtitle = when (item) {
+                    is NextUpItem.MedGroup -> {
+                        val timeText = MedFormatters.formatMinutesOfDay(item.dueMinutes)
+                        if (item.isOverdue) "Overdue • $timeText" else "Due $timeText"
                     }
-                    append(base)
-                    if (moreCount > 0) {
-                        append(" • +$moreCount more")
+                    is NextUpItem.HabitTask -> {
+                        val timePrefix = item.dueMinutes?.let { minutes ->
+                            val t = MedFormatters.formatMinutesOfDay(minutes)
+                            if (item.isOverdue) "Overdue • $t" else "Due $t"
+                        }
+                        val progressSuffix = if (item.type == HabitType.NUMERIC) {
+                            val unitPart = item.unit?.let { " $it" }.orEmpty()
+                            "${MedFormatters.formatQuantity(item.currentValue)}/${MedFormatters.formatQuantity(item.targetValue)}$unitPart"
+                        } else {
+                            null
+                        }
+                        listOfNotNull(timePrefix, progressSuffix).joinToString(" • ")
+                            .ifEmpty { "Habit" }
                     }
                 }
                 Text(
-                    text = subtitle,
-                    maxLines = if (isSingleCard) 2 else 1,
+                    text = baseSubtitle,
+                    maxLines = 1,
                     style = TextStyle(
                         color = if (item.isOverdue) {
                             GlanceTheme.colors.tertiary
@@ -275,6 +265,17 @@ class NextUpWidget : GlanceAppWidget() {
                         fontWeight = if (isSingleCard) FontWeight.Medium else FontWeight.Normal
                     )
                 )
+                if (isSingleCard && moreCount > 0) {
+                    Text(
+                        text = "+$moreCount more",
+                        maxLines = 1,
+                        style = TextStyle(
+                            color = GlanceTheme.colors.onSurfaceVariant,
+                            fontSize = if (isCompactWidth) 10.sp else 11.sp,
+                            fontWeight = FontWeight.Normal
+                        )
+                    )
+                }
             }
 
             Spacer(GlanceModifier.width(if (isSingleCard && !isCompactWidth) 10.dp else 6.dp))

@@ -179,4 +179,49 @@ class RegimenWidgetsContentTest {
         onNode(hasText("Morning Meds (2)")).assertExists()
         onNode(hasText("Read 20 min")).assertExists()
     }
+
+    @Test
+    fun nextUpWidget_singleCardSeparatesMoreCountOntoSecondLine() = runGlanceAppWidgetUnitTest {
+        setAppWidgetSize(DpSize(140.dp, 80.dp))
+        val widget = NextUpWidget()
+        val queue = listOf(
+            NextUpItem.HabitTask(
+                habitId = 1L,
+                name = "Walk",
+                type = HabitType.YES_NO,
+                dueMinutes = 18 * 60,
+                isOverdue = false,
+                currentValue = 0.0,
+                targetValue = 1.0,
+                unit = null,
+                sortOrder = 0
+            )
+        ) + (2L..5L).map { id ->
+            NextUpItem.HabitTask(
+                habitId = id,
+                name = "Task $id",
+                type = HabitType.YES_NO,
+                dueMinutes = 19 * 60,
+                isOverdue = false,
+                currentValue = 0.0,
+                targetValue = 1.0,
+                unit = null,
+                sortOrder = id.toInt()
+            )
+        }
+        provideComposable {
+            RegimenGlanceTheme.Apply(theme) {
+                widget.NextUpContent(
+                    queue = queue,
+                    showSingleCard = true,
+                    isCompactWidth = true,
+                    openActionOverride = openAction
+                )
+            }
+        }
+        onNode(hasText("Walk")).assertExists()
+        onNode(hasText("Due 6:00 PM")).assertExists()
+        onNode(hasText("+4 more")).assertExists()
+        onNode(hasText("• +4 more")).assertDoesNotExist()
+    }
 }

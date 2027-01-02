@@ -212,7 +212,7 @@ class MedsWidget : GlanceAppWidget() {
                     Text(
                         text = "Meds",
                         style = TextStyle(
-                            color = GlanceTheme.colors.onPrimaryContainer,
+                            color = GlanceTheme.colors.onSurface,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold
                         ),
@@ -221,7 +221,7 @@ class MedsWidget : GlanceAppWidget() {
                     Text(
                         text = "${snapshot.takenTodayCount}/${snapshot.totalTodayCount}",
                         style = TextStyle(
-                            color = GlanceTheme.colors.onPrimaryContainer,
+                            color = GlanceTheme.colors.onSurfaceVariant,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Medium
                         )
@@ -267,7 +267,7 @@ class MedsWidget : GlanceAppWidget() {
             )
         } else {
             modifier
-                .background(GlanceTheme.colors.widgetBackground)
+                .background(GlanceTheme.colors.surfaceVariant)
                 .cornerRadius(16.dp)
                 .padding(horizontal = 12.dp, vertical = 8.dp)
         }
@@ -286,11 +286,7 @@ class MedsWidget : GlanceAppWidget() {
                     text = "${group.timeBlock.displayName} (${group.pendingCount})",
                     maxLines = 1,
                     style = TextStyle(
-                        color = if (isSingleCard) {
-                            GlanceTheme.colors.onPrimaryContainer
-                        } else {
-                            GlanceTheme.colors.onSurface
-                        },
+                        color = GlanceTheme.colors.onSurface,
                         fontSize = when {
                             isSingleCard && isCompactWidth -> 13.sp
                             isSingleCard -> 15.sp

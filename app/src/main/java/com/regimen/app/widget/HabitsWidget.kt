@@ -197,7 +197,7 @@ class HabitsWidget : GlanceAppWidget() {
                     Text(
                         text = "Habits",
                         style = TextStyle(
-                            color = GlanceTheme.colors.onPrimaryContainer,
+                            color = GlanceTheme.colors.onSurface,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold
                         ),
@@ -206,7 +206,7 @@ class HabitsWidget : GlanceAppWidget() {
                     Text(
                         text = "${snapshot.completedCount}/${snapshot.habits.size}",
                         style = TextStyle(
-                            color = GlanceTheme.colors.onPrimaryContainer,
+                            color = GlanceTheme.colors.onSurfaceVariant,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Medium
                         )
@@ -252,7 +252,7 @@ class HabitsWidget : GlanceAppWidget() {
             )
         } else {
             modifier
-                .background(GlanceTheme.colors.widgetBackground)
+                .background(GlanceTheme.colors.surfaceVariant)
                 .cornerRadius(16.dp)
                 .padding(horizontal = 12.dp, vertical = 8.dp)
         }
@@ -268,7 +268,7 @@ class HabitsWidget : GlanceAppWidget() {
                     .clickable(openHabitsAction)
             ) {
                 val titleColor = when {
-                    isSingleCard -> GlanceTheme.colors.onPrimaryContainer
+                    isSingleCard -> GlanceTheme.colors.onSurface
                     habit.completed -> GlanceTheme.colors.primary
                     else -> GlanceTheme.colors.onSurface
                 }
